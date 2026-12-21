@@ -2,7 +2,8 @@ import { Component, DestroyRef, effect, inject, signal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { MatButtonModule } from "@angular/material/button";
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from "@angular/material/dialog";
-import { Api } from "../core/api";
+import { firstValueFrom } from "rxjs";
+import { SpendingApi } from "./spending-api";
 import { message } from "../core/api-errors";
 import { Workspace } from "../core/workspace";
 import { emptyItemDraft, itemCreateRequest, SpendingItemFields, validItemDraft } from "./item-fields";
@@ -36,7 +37,7 @@ export interface SpendingItemCreateData {
 })
 export class SpendingItemCreate {
   readonly data = inject<SpendingItemCreateData>(MAT_DIALOG_DATA);
-  private readonly api = inject(Api);
+  private readonly spendingApi = inject(SpendingApi);
   private readonly w = inject(Workspace);
   private readonly dialog = inject<MatDialogRef<SpendingItemCreate, SpendingItem>>(MatDialogRef);
   private destroyed = false;
@@ -65,7 +66,7 @@ export class SpendingItemCreate {
     if (!this.canSave()) return;
     this.saving.set(true); this.error.set("");
     try {
-      const saved = await this.api.send<SpendingItem>("POST", `households/${this.data.householdId}/spending/items`, itemCreateRequest(this.draft()));
+      const saved = await firstValueFrom(this.spendingApi.createItem(this.data.householdId, itemCreateRequest(this.draft())));
       if (this.current()) this.dialog.close(saved);
     } catch (error) { if (this.current()) { this.error.set(message(error)); this.saving.set(false); } }
   }

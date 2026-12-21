@@ -2,7 +2,9 @@ import { signal } from "@angular/core";
 import { TestBed } from "@angular/core/testing";
 import { provideRouter } from "@angular/router";
 import { describe, expect, it, vi } from "vitest";
-import { Api } from "../core/api";
+import { Observable, defer, from, of } from "rxjs";
+import { HistoryApi } from "./history-api";
+import { SnapshotsApi } from "../snapshots/snapshots-api";
 import { HistoryAmount, HistorySeries } from "./models";
 import { Workspace } from "../core/workspace";
 import { History } from "./history";
@@ -153,7 +155,8 @@ describe("History graph", () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        { provide: Api, useValue: { get: async () => [] } },
+        { provide: SnapshotsApi, useValue: { list: () => of([]) } },
+        { provide: HistoryApi, useValue: { getSeries: () => of(report()) } },
         { provide: Workspace, useValue: { current: () => ({ id: "home" }) } },
       ],
     });
@@ -231,7 +234,25 @@ describe("History graph", () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        { provide: Api, useValue: { get } },
+        {
+          provide: SnapshotsApi,
+          useValue: {
+            list: (h: string) => defer(() => from(get(`households/${h}/snapshots`))),
+          },
+        },
+        {
+          provide: HistoryApi,
+          useValue: {
+            getSeries: (h: string, p: { from: string; to: string; intervalMonths: number; currency: string }) =>
+              defer(() =>
+                from(
+                  get(
+                    `households/${h}/summary-history?from=${p.from}&to=${p.to}&intervalMonths=${p.intervalMonths}&currency=${p.currency}`,
+                  ),
+                ),
+              ),
+          },
+        },
         {
           provide: Workspace,
           useValue: {
@@ -267,7 +288,25 @@ describe("History graph", () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        { provide: Api, useValue: { get } },
+        {
+          provide: SnapshotsApi,
+          useValue: {
+            list: (h: string) => defer(() => from(get(`households/${h}/snapshots`))),
+          },
+        },
+        {
+          provide: HistoryApi,
+          useValue: {
+            getSeries: (h: string, p: { from: string; to: string; intervalMonths: number; currency: string }) =>
+              defer(() =>
+                from(
+                  get(
+                    `households/${h}/summary-history?from=${p.from}&to=${p.to}&intervalMonths=${p.intervalMonths}&currency=${p.currency}`,
+                  ),
+                ),
+              ),
+          },
+        },
         {
           provide: Workspace,
           useValue: {
@@ -282,6 +321,43 @@ describe("History graph", () => {
     await fixture.whenStable();
     return fixture.componentInstance;
   }
+
+  it("cancels an in-flight history request when a newer load starts", async () => {
+    let firstCancelled = false;
+    let call = 0;
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        { provide: SnapshotsApi, useValue: { list: () => of([]) } },
+        {
+          provide: HistoryApi,
+          useValue: {
+            getSeries: () => {
+              call++;
+              if (call === 1) {
+                return new Observable(() => () => {
+                  firstCancelled = true;
+                });
+              }
+              return of(report("GBP"));
+            },
+          },
+        },
+        { provide: Workspace, useValue: { current: () => ({ id: "home" }) } },
+      ],
+    });
+    const fixture = TestBed.createComponent(History);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const history = fixture.componentInstance;
+    history.from = "2023-01-01";
+    history.to = "2023-12-31";
+    const first = history.load();
+    await history.load();
+    await first;
+    expect(firstCancelled).toBe(true);
+    expect(history.report()?.currencyCode).toBe("GBP");
+  });
 
   it("plots an emptied category as zero but keeps absent people and unknown amounts as gaps", async () => {
     const history = await setupChart();

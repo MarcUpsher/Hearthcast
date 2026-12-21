@@ -126,176 +126,40 @@
   }
   <section class="panel">
     <h2>{{ title }}</h2>
-    <ng-container [ngTemplateOutlet]="setupForm" />
+    <app-setup-form
+      [fields]="fields"
+      [value]="value"
+      [editing]="editing"
+      [association]="association"
+      [financed]="financed"
+      [busy]="busy()"
+      [formError]="formError()"
+      [people]="w.current()?.people ?? []"
+      [currencyCode]="currencyCode()"
+      (submitted)="save()"
+      (cancelled)="cancel()"
+      (fieldSelectionChange)="fieldSelectionChanged($event.key, $event.value)"
+    />
   </section>
 }
 <ng-template #editPanel>
   <h2 mat-dialog-title>{{ title }}</h2>
   <div class="setup-edit-content">
-    <ng-container [ngTemplateOutlet]="setupForm" />
+    <app-setup-form
+      [fields]="fields"
+      [value]="value"
+      [editing]="editing"
+      [association]="association"
+      [financed]="financed"
+      [busy]="busy()"
+      [formError]="formError()"
+      [people]="w.current()?.people ?? []"
+      [currencyCode]="currencyCode()"
+      (submitted)="save()"
+      (cancelled)="cancel()"
+      (fieldSelectionChange)="fieldSelectionChanged($event.key, $event.value)"
+    />
   </div>
-</ng-template>
-<ng-template #setupForm>
-  <form
-    class="setup-form"
-    #form="ngForm"
-    (ngSubmit)="save()"
-    [attr.aria-busy]="busy()"
-  >
-    <div class="fields">
-      @if (editing) {
-        <p class="muted span">
-          Changes apply to future snapshots. Saved snapshots keep their original
-          details.
-        </p>
-        @if (formError()) {
-          <p class="error span" role="alert">{{ formError() }}</p>
-        }
-      }
-      @for (f of fields; track f.key) {
-        @if (f.type === "checkbox") {
-          <mat-checkbox
-            [name]="f.key"
-            [(ngModel)]="value[f.key]"
-            [disabled]="busy()"
-            >{{ f.label }}</mat-checkbox
-          >
-        } @else {
-          <mat-form-field subscriptSizing="fixed"
-            ><mat-label>{{ f.label }}</mat-label>
-            @if (f.key === "originalLoanAmount" || f.key === "purchasePrice") {
-              <span matTextPrefix
-                >{{ currencySymbol(currencyCode()) }}&nbsp;</span
-              >
-            }
-            @if (f.options) {
-              <mat-select
-                [name]="f.key"
-                [aria-label]="f.label"
-                [(ngModel)]="value[f.key]"
-                (selectionChange)="fieldSelectionChanged(f.key, $event.value)"
-                [disabled]="busy()"
-                required
-              >
-                @for (o of f.options; track o.id) {
-                  <mat-option [value]="o.id">{{ o.name }}</mat-option>
-                }
-              </mat-select>
-            } @else if (
-              f.key === "originalLoanAmount" || f.key === "purchasePrice"
-            ) {
-              <input
-                matInput
-                appMoney="number"
-                inputmode="decimal"
-                [name]="f.key"
-                [required]="!f.optional"
-                [(ngModel)]="value[f.key]"
-                [disabled]="busy()"
-              />
-            } @else {
-              <input
-                matInput
-                [name]="f.key"
-                [type]="f.type ?? 'text'"
-                [required]="!f.optional"
-                [(ngModel)]="value[f.key]"
-                [disabled]="busy()"
-              />
-            }
-            @if (f.key === "currencyCode") {
-              <mat-hint>Defaults from country. Change if needed.</mat-hint>
-            }
-          </mat-form-field>
-        }
-      }
-      @if (association) {
-        <div class="span">
-          <p class="muted">
-            Ownership and household contribution are independent. Each
-            applicable set of shares must total 100%.
-          </p>
-          <div class="scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Person</th>
-                  @if (financed) {
-                    <th>Owner %</th>
-                    <th>Named borrower</th>
-                  }
-                  @if (value["includeInHousehold"]) {
-                    <th>Household %</th>
-                  }
-                </tr>
-              </thead>
-              <tbody>
-                @for (p of w.current()?.people; track p.id) {
-                  <tr>
-                    <td>{{ p.displayName }}</td>
-                    @if (financed) {
-                      <td>
-                        <input
-                          class="money"
-                          type="number"
-                          min="0"
-                          max="100"
-                          step="0.01"
-                          [attr.aria-label]="
-                            p.displayName + ' ownership percentage'
-                          "
-                          [name]="'owner_' + p.id"
-                          [(ngModel)]="value['owner_' + p.id]"
-                          [disabled]="busy()"
-                        />
-                      </td>
-                      <td>
-                        <mat-checkbox
-                          [name]="'loan_' + p.id"
-                          [(ngModel)]="value['loan_' + p.id]"
-                          [disabled]="busy()"
-                          [attr.aria-label]="p.displayName + ' borrower'"
-                        ></mat-checkbox>
-                      </td>
-                    }
-                    @if (value["includeInHousehold"]) {
-                      <td>
-                        @if (p.participatesInHouseholdFinances) {
-                          <input
-                            class="money"
-                            type="number"
-                            min="0"
-                            max="100"
-                            step="0.01"
-                            [name]="'household_' + p.id"
-                            [attr.aria-label]="
-                              p.displayName + ' household percentage'
-                            "
-                            [(ngModel)]="value['household_' + p.id]"
-                            [disabled]="busy()"
-                          />
-                        } @else {
-                          <small>Not a participant</small>
-                        }
-                      </td>
-                    }
-                  </tr>
-                }
-              </tbody>
-            </table>
-          </div>
-        </div>
-      }
-    </div>
-    <div class="actions">
-      <button mat-button type="button" [disabled]="busy()" (click)="cancel()">
-        Cancel
-      </button>
-      <button mat-flat-button type="submit" [disabled]="form.invalid || busy()">
-        {{ busy() ? "Saving…" : "Save" }}
-      </button>
-    </div>
-  </form>
 </ng-template>
 @if (w.current(); as h) {
   @if (tab === "people") {

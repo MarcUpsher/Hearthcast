@@ -6,7 +6,8 @@ import { MatButtonModule } from "@angular/material/button";
 import { MatDialog, MatDialogModule, MatDialogRef } from "@angular/material/dialog";
 import { MatInputModule } from "@angular/material/input";
 import { MatSelectModule } from "@angular/material/select";
-import { Api } from "../core/api";
+import { firstValueFrom } from "rxjs";
+import { SpendingApi } from "./spending-api";
 import { message } from "../core/api-errors";
 import { Workspace } from "../core/workspace";
 import { SpendingSetupEntry, SpendingSetupKind, SpendingSetupStatus } from "./models";
@@ -34,7 +35,7 @@ const emptyLists = (): Record<SpendingSetupKind, ListState> => ({
 })
 export class SpendingSetup {
   readonly w = inject(Workspace);
-  private readonly api = inject(Api);
+  private readonly spendingApi = inject(SpendingApi);
   private readonly dialogs = inject(MatDialog);
   private readonly editPanel = viewChild.required<TemplateRef<unknown>>("editPanel");
   private editor?: MatDialogRef<unknown>;
@@ -96,7 +97,7 @@ export class SpendingSetup {
     const current = () => this.current(generation, home) && version === this.loadVersions[kind];
     this.update(kind, { loading: true, error: "" });
     try {
-      const rows = await this.api.get<SpendingSetupEntry[]>(`households/${home}/spending/${kind}?includeRetired=true`);
+      const rows = await firstValueFrom(this.spendingApi.getSetupEntries(home, kind, true));
       if (current()) this.update(kind, { rows, actionError: "" });
     } catch (error) {
       if (current()) this.update(kind, { error: message(error) });
@@ -186,7 +187,7 @@ export class SpendingSetup {
     this.createErrors.update(errors => ({ ...errors, [kind]: "" }));
     this.editError.set("");
     try {
-      const saved = await this.api.send<SpendingSetupEntry>(method, `households/${home}/spending/${kind}${suffix}`, body);
+      const saved = await firstValueFrom(this.spendingApi.saveSetupEntry(home, kind, method, suffix, body));
       if (!this.current(generation, home)) return;
       this.update(kind, { rows: [...this.lists()[kind].rows.filter(row => row.id !== saved.id), saved] });
       success();

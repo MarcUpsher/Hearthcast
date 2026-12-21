@@ -7,7 +7,7 @@ import { MatAutocompleteHarness } from "@angular/material/autocomplete/testing";
 import { MatSelectHarness } from "@angular/material/select/testing";
 import { MatButtonHarness } from "@angular/material/button/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Api } from "../core/api";
+import { mockSpendingApi } from "../../testing/api-mocks";
 import { Workspace } from "../core/workspace";
 import { Household } from "../setup/models";
 import { SpendingCapture } from "./capture";
@@ -23,10 +23,15 @@ describe("Spending purchase capture", () => {
     current = signal<Household | null>({ id: "first", name: "Home", people: [] });
     get = vi.fn(async (path: string) => path.includes("/last-paid-price?") ? null : spendingPrice()); send = vi.fn(async (method: string, path: string, body: { id?: string }) => spendingRecord("first", { id: method === "POST" ? body.id : path.split("/")[4] }));
     TestBed.configureTestingModule({ providers: [
-      { provide: Workspace, useValue: { current } }, { provide: Api, useValue: { get, send } }] });
+      { provide: Workspace, useValue: { current } }, mockSpendingApi({ get, send })] });
   });
   afterEach(() => { fixture?.destroy(); vi.restoreAllMocks(); });
-  async function settle() { fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges(); }
+  async function settle() {
+    fixture.detectChanges();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
   async function page() {
     fixture = TestBed.createComponent(SpendingCapture);
     fixture.componentRef.setInput("categories", [spendingEntry("food")]);

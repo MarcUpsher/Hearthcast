@@ -4,7 +4,9 @@ import { RouterLink } from "@angular/router";
 import { MatButtonModule } from "@angular/material/button";
 import { MatInputModule } from "@angular/material/input";
 import { MatSelectModule } from "@angular/material/select";
-import { Api } from "../core/api";
+import { firstValueFrom } from "rxjs";
+import { BudgetsApi } from "./budgets-api";
+import { SpendingApi } from "../spending/spending-api";
 import { message } from "../core/api-errors";
 import { Workspace } from "../core/workspace";
 import { localToday, spendingDate } from "../spending/amounts";
@@ -23,7 +25,8 @@ import { parseBudget, planMoney, planTotals } from "./plan-data";
 })
 export class OutgoingOverview {
   readonly w = inject(Workspace);
-  private readonly api = inject(Api);
+  private readonly budgetsApi = inject(BudgetsApi);
+  private readonly spendingApi = inject(SpendingApi);
   private home: string | null = null;
   private generation = 0;
   private version = 0;
@@ -87,14 +90,14 @@ export class OutgoingOverview {
     // Optional display metadata must not delay the saved plan, even when the
     // request stalls. Start with the explicit fallback and refine when available.
     this.currencies.set(null);
-    void this.api.get<SpendingCurrency[]>(`households/${home}/spending/currencies`)
+    void firstValueFrom(this.spendingApi.getCurrencies(home))
       .then(currencies => { if (this.current(home, generation, version)) this.currencies.set(currencies); })
       .catch(() => { /* The labelled six-place fallback remains available. */ });
     try {
       const [text, categories, merchants] = await Promise.all([
-        this.api.getText(`households/${home}/budgets/current-outgoings?asOf=${asOf}&includeRetired=true`),
-        this.api.get<SpendingSetupEntry[]>(`households/${home}/spending/categories?includeRetired=true`),
-        this.api.get<SpendingSetupEntry[]>(`households/${home}/spending/merchants?includeRetired=true`),
+        firstValueFrom(this.budgetsApi.getCurrentOutgoingsText(home, asOf, true)),
+        firstValueFrom(this.spendingApi.getCategories(home, true)),
+        firstValueFrom(this.spendingApi.getMerchants(home, true)),
       ]);
       if (this.current(home, generation, version)) {
         this.report.set(parseBudget<CurrentOutgoings>(text)); this.categories.set(categories); this.merchants.set(merchants);

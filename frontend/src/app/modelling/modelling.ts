@@ -16,57 +16,33 @@ import { MatInputModule } from "@angular/material/input";
 import { MatSelectModule } from "@angular/material/select";
 import { MatSlideToggleModule } from "@angular/material/slide-toggle";
 import { MatCheckboxModule } from "@angular/material/checkbox";
-import { Api } from "../core/api";
+import { Subscription, firstValueFrom, switchMap, timer } from "rxjs";
+import { SnapshotsApi } from "../snapshots/snapshots-api";
+import { ModellingApi } from "./modelling-api";
 import { Workspace } from "../core/workspace";
 import { message } from "../core/api-errors";
 import { money, currencySymbol, MoneyInput } from "../core/money";
 import { currencyOptions } from "../core/location-options";
 import {
-  Assumptions,
-  CurrencyPot,
   LoanSettings,
   ProjectionRun,
   ProjectionInputs,
   ProjectionPreset,
 } from "./models";
-
-const defaults = (): Assumptions => ({
-  currencyCode: "",
-  durationYears: 10,
-  currencies: [],
-  annualInflationPercent: 3,
-  showInflationAdjustedValues: false,
-  expenseTarget: null,
-});
-const newPot = (currencyCode: string): CurrencyPot => ({
-  currencyCode,
-  monthlyInvestmentContribution: 0,
-  annualInvestmentReturnPercent: 5,
-  monthlySavingsContribution: 0,
-  annualSavingsInterestPercent: 2,
-});
-const newLoan = (financedAssetId: string): LoanSettings => ({
-  financedAssetId,
-  monthlyLoanPaymentInAssetCurrency: 0,
-  extraMonthlyLoanPaymentInAssetCurrency: 0,
-  investmentCurrencyAfterPayoff: "",
-  annualLoanInterestPercent: 0,
-  annualAssetAppreciationPercent: 0,
-});
-type GroupOption = {
-  id: string;
-  name: string;
-  category: string;
-  missing?: boolean;
-};
-type AssetOption = {
-  id: string;
-  name: string;
-  currency: string;
-  value: number | null;
-  debt: number | null;
-  missing?: boolean;
-};
+import {
+  AssetOption,
+  GroupOption,
+  buildAssetOptions,
+  buildGroupOptions,
+  buildPresetDraftKey,
+  buildProjectionInputs,
+  collectSnapshotCurrencies,
+  defaultAssumptions as defaults,
+  newCurrencyPot as newPot,
+  newLoanSettings as newLoan,
+  reconcileGroupCurrencyPots,
+  validateProjectionScenario,
+} from "./modelling-model";
 import { ProjectionChart } from "./chart/projection-chart";
 import { GrowthBreakdown } from "./results/growth-breakdown";
 import { ExpenseTarget } from "./results/expense-target";
@@ -90,7 +66,8 @@ import { ExpenseTarget } from "./results/expense-target";
   styleUrl: "modelling.scss",
 })
 export class Modelling {
-  private api = inject(Api);
+  private readonly snapshotsApi = inject(SnapshotsApi);
+  private readonly modellingApi = inject(ModellingApi);
   w = inject(Workspace);
   inventory = signal<Inventory[]>([]);
   snapshot = signal<Snapshot | null>(null);
@@ -120,86 +97,34 @@ export class Modelling {
   loans: Record<string, LoanSettings> = {};
   private groupNames = new Map<string, GroupOption>();
   private assetNames = new Map<string, AssetOption>();
-  private requestVersion = 0;
-  private loadVersion = 0;
-  private timer: ReturnType<typeof setTimeout> | undefined;
+  private projectionSub?: Subscription;
+  private loadSub?: Subscription;
+  private snapshotSub?: Subscription;
+  private presetReloadSub?: Subscription;
+  private cancelLoadPending?: () => void;
+  private cancelSnapshotPending?: () => void;
+  private cancelPresetReloadPending?: () => void;
   private destroyed = false;
   money = money;
   symbol = currencySymbol;
   currencyChoices = currencyOptions;
 
-  currencies = computed(() => {
-    const s = this.snapshot();
-    return [
-      ...new Set([
-        ...(s?.itemSnapshots.map((i) => i.currencyCode) ?? []),
-        ...(s?.financedAssetSnapshots.map((a) => a.currencyCode) ?? []),
-        ...(s?.exchangeRates?.flatMap((r) => [
-          r.baseCurrency,
-          r.quoteCurrency,
-        ]) ?? []),
-        ...(this.assumptions.currencyCode
-          ? [this.assumptions.currencyCode]
-          : []),
-      ]),
-    ].sort();
-  });
+  currencies = computed(() =>
+    collectSnapshotCurrencies(this.snapshot(), this.assumptions.currencyCode),
+  );
   otherCurrencies = computed(() =>
     currencyOptions.filter((c) => !this.currencies().includes(c.id)),
   );
-  groups = computed(() => {
-    const options = new Map<string, GroupOption>();
-    for (const item of this.snapshot()?.itemSnapshots ?? [])
-      if (item.includeInHousehold && item.financialType === 1)
-        options.set(item.groupId, {
-          id: item.groupId,
-          name: item.groupName,
-          category: item.categoryName,
-        });
-    for (const id of [...this.investmentGroups(), ...this.savingsGroups()])
-      if (!options.has(id))
-        options.set(id, {
-          ...(this.groupNames.get(id) ?? {
-            id,
-            name: id,
-            category: "Missing selections",
-          }),
-          missing: true,
-        });
-    const rows = [...options.values()].sort(
-      (a, b) =>
-        a.category.localeCompare(b.category) || a.name.localeCompare(b.name),
-    );
-    return [...new Set(rows.map((r) => r.category))].map((category) => ({
-      category,
-      options: rows.filter((r) => r.category === category),
-    }));
-  });
-  assets = computed(() => {
-    const options = new Map<string, AssetOption>();
-    for (const asset of this.snapshot()?.financedAssetSnapshots ?? [])
-      if (asset.includeInHousehold)
-        options.set(asset.financedAssetId, {
-          id: asset.financedAssetId,
-          name: asset.assetName,
-          currency: asset.currencyCode,
-          value: asset.currentValuation,
-          debt: asset.outstandingLoanBalance,
-        });
-    for (const id of this.selectedAssets())
-      if (!options.has(id))
-        options.set(id, {
-          ...(this.assetNames.get(id) ?? {
-            id,
-            name: id,
-            currency: "",
-            value: null,
-            debt: null,
-          }),
-          missing: true,
-        });
-    return [...options.values()].sort((a, b) => a.name.localeCompare(b.name));
-  });
+  groups = computed(() =>
+    buildGroupOptions(
+      this.snapshot(),
+      [...this.investmentGroups(), ...this.savingsGroups()],
+      this.groupNames,
+    ),
+  );
+  assets = computed(() =>
+    buildAssetOptions(this.snapshot(), this.selectedAssets(), this.assetNames),
+  );
   chosenAssets = computed(() =>
     this.assets().filter((a) => this.selectedAssets().includes(a.id)),
   );
@@ -226,7 +151,7 @@ export class Modelling {
     inject(DestroyRef).onDestroy(() => {
       this.destroyed = true;
       this.householdVersion++;
-      this.loadVersion++;
+      this.cancelLoads();
       this.invalidate();
     });
     effect(() => {
@@ -242,7 +167,7 @@ export class Modelling {
       this.presetDefault = false;
       this.savedDraft = "";
       this.retainedUnsavedDraft = false;
-      this.loadVersion++;
+      this.cancelLoads();
       this.invalidate();
       this.snapshot.set(null);
       this.result.set(null);
@@ -262,85 +187,126 @@ export class Modelling {
       if (home) void this.initialize(home);
     });
   }
+  private cancelLoads() {
+    this.loadSub?.unsubscribe();
+    this.loadSub = undefined;
+    this.snapshotSub?.unsubscribe();
+    this.snapshotSub = undefined;
+    this.presetReloadSub?.unsubscribe();
+    this.presetReloadSub = undefined;
+    const settleLoad = this.cancelLoadPending;
+    this.cancelLoadPending = undefined;
+    settleLoad?.();
+    const settleSnap = this.cancelSnapshotPending;
+    this.cancelSnapshotPending = undefined;
+    settleSnap?.();
+    const settlePreset = this.cancelPresetReloadPending;
+    this.cancelPresetReloadPending = undefined;
+    settlePreset?.();
+  }
   private invalidate() {
-    this.requestVersion++;
-    clearTimeout(this.timer);
+    this.projectionSub?.unsubscribe();
+    this.projectionSub = undefined;
     this.pending.set(false);
   }
-  async initialize(home: string) {
-    const version = ++this.loadVersion;
+  initialize(home: string): Promise<void> {
+    this.cancelLoads();
     const householdVersion = this.householdVersion;
     this.loading.set(true);
-    try {
-      const [snapshots, presets] = await Promise.allSettled([
-        this.api.get<Inventory[]>(`households/${home}/snapshots`),
-        this.api.get<ProjectionPreset[]>(
-          `households/${home}/projection-presets`,
-        ),
-      ]);
-      if (version !== this.loadVersion || this.destroyed) return;
-      if (presets.status === "fulfilled") {
-        this.presets.set(presets.value);
-        this.presetsLoaded.set(true);
-        const preferred = presets.value.find((p) => p.isDefault);
-        if (preferred) this.applyPreset(preferred);
-      } else this.presetError.set(message(presets.reason));
-      if (snapshots.status === "rejected") throw snapshots.reason;
-      const rows = snapshots.value;
-      this.inventory.set(rows);
-      if (rows.length) await this.selectSnapshot(rows[0].id);
-      if (
-        householdVersion === this.householdVersion &&
-        !this.destroyed &&
-        !this.presetId
-      )
-        this.savedDraft = this.draftKey();
-    } catch (e) {
-      if (version === this.loadVersion) this.error.set(message(e));
-    } finally {
-      if (version === this.loadVersion) this.loading.set(false);
-    }
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (this.cancelLoadPending === done) this.cancelLoadPending = undefined;
+        resolve();
+      };
+      this.cancelLoadPending = done;
+
+      let snapshotsResult:
+        | { status: "fulfilled"; value: Inventory[] }
+        | { status: "rejected"; reason: unknown }
+        | undefined;
+      let presetsResult:
+        | { status: "fulfilled"; value: ProjectionPreset[] }
+        | { status: "rejected"; reason: unknown }
+        | undefined;
+
+      const sub = new Subscription();
+      this.loadSub = sub;
+      const finish = async () => {
+        if (!snapshotsResult || !presetsResult) return;
+        if (this.destroyed || this.loadSub !== sub) {
+          done();
+          return;
+        }
+        this.loadSub = undefined;
+        try {
+          if (presetsResult.status === "fulfilled") {
+            this.presets.set(presetsResult.value);
+            this.presetsLoaded.set(true);
+            const preferred = presetsResult.value.find((p) => p.isDefault);
+            if (preferred) this.applyPreset(preferred);
+          } else this.presetError.set(message(presetsResult.reason));
+          if (snapshotsResult.status === "rejected")
+            throw snapshotsResult.reason;
+          const rows = snapshotsResult.value;
+          this.inventory.set(rows);
+          if (rows.length) await this.selectSnapshot(rows[0].id);
+          if (
+            householdVersion === this.householdVersion &&
+            !this.destroyed &&
+            !this.presetId
+          )
+            this.savedDraft = this.draftKey();
+        } catch (e) {
+          if (householdVersion === this.householdVersion && !this.destroyed)
+            this.error.set(message(e));
+        } finally {
+          if (householdVersion === this.householdVersion && !this.destroyed)
+            this.loading.set(false);
+          done();
+        }
+      };
+
+      sub.add(
+        this.snapshotsApi.list(home).subscribe({
+          next: (value) => {
+            snapshotsResult = { status: "fulfilled", value };
+            void finish();
+          },
+          error: (reason) => {
+            snapshotsResult = { status: "rejected", reason };
+            void finish();
+          },
+        }),
+      );
+      sub.add(
+        this.modellingApi.listPresets(home).subscribe({
+          next: (value) => {
+            presetsResult = { status: "fulfilled", value };
+            void finish();
+          },
+          error: (reason) => {
+            presetsResult = { status: "rejected", reason };
+            void finish();
+          },
+        }),
+      );
+    });
   }
   private inputs(): ProjectionInputs {
-    return {
-      assumptions: {
-        ...this.assumptions,
-        currencies: this.assumptions.currencies.map((c) => ({ ...c })),
-        showInflationAdjustedValues: this.adjusted(),
-        expenseTarget: this.assumptions.expenseTarget
-          ? { ...this.assumptions.expenseTarget }
-          : null,
-      },
-      groups: [
-        ...this.investmentGroups().map((groupId) => ({
-          groupId,
-          bucket: "Investment" as const,
-        })),
-        ...this.savingsGroups().map((groupId) => ({
-          groupId,
-          bucket: "Savings" as const,
-        })),
-      ],
-      financedAssets: this.selectedAssets().map((id) => ({
-        ...this.loans[id],
-      })),
-    };
+    return buildProjectionInputs(
+      this.assumptions,
+      this.adjusted(),
+      this.investmentGroups(),
+      this.savingsGroups(),
+      this.selectedAssets(),
+      this.loans,
+    );
   }
   private draftKey() {
-    const inputs = this.inputs();
-    // Ordering selections has no effect on a scenario's meaning.
-    inputs.groups.sort((a, b) => a.groupId.localeCompare(b.groupId));
-    inputs.financedAssets.sort((a, b) =>
-      a.financedAssetId.localeCompare(b.financedAssetId),
-    );
-    inputs.assumptions.currencies.sort((a, b) =>
-      a.currencyCode.localeCompare(b.currencyCode),
-    );
-    return JSON.stringify({
-      name: this.presetName.trim(),
-      isDefault: this.presetDefault,
-      inputs,
-    });
+    return buildPresetDraftKey(this.presetName, this.presetDefault, this.inputs());
   }
   presetDirty() {
     return (
@@ -447,10 +413,8 @@ export class Modelling {
     this.presetError.set("");
     this.presetStatus.set("");
     try {
-      const saved = await this.api.send<ProjectionPreset>(
-        id ? "PUT" : "POST",
-        `households/${home}/projection-presets${id ? `/${id}` : ""}`,
-        body,
+      const saved = await firstValueFrom(
+        this.modellingApi.savePreset(home, id || null, body),
       );
       if (version !== this.householdVersion || this.destroyed) return;
       this.presets.update((rows) =>
@@ -492,11 +456,7 @@ export class Modelling {
     this.presetError.set("");
     this.presetStatus.set("");
     try {
-      await this.api.send(
-        "DELETE",
-        `households/${home}/projection-presets/${id}`,
-        null,
-      );
+      await firstValueFrom(this.modellingApi.deletePreset(home, id));
       if (version !== this.householdVersion || this.destroyed) return;
       this.presets.update((rows) => rows.filter((p) => p.id !== id));
       this.presetId = "";
@@ -514,37 +474,66 @@ export class Modelling {
         this.savingPreset.set(false);
     }
   }
-  async reloadPresets() {
+  reloadPresets(): Promise<void> {
     const home = this.w.current()?.id;
-    if (!home || this.savingPreset()) return;
+    if (!home || this.savingPreset()) return Promise.resolve();
+    this.presetReloadSub?.unsubscribe();
+    this.presetReloadSub = undefined;
+    const settlePrev = this.cancelPresetReloadPending;
+    this.cancelPresetReloadPending = undefined;
+    settlePrev?.();
     const version = this.householdVersion;
     const listVersion = ++this.presetListVersion;
-    try {
-      const presets = await this.api.get<ProjectionPreset[]>(
-        `households/${home}/projection-presets`,
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (this.cancelPresetReloadPending === done)
+          this.cancelPresetReloadPending = undefined;
+        resolve();
+      };
+      this.cancelPresetReloadPending = done;
+      const sub = new Subscription();
+      this.presetReloadSub = sub;
+      sub.add(
+        this.modellingApi.listPresets(home).subscribe({
+          next: (presets) => {
+            if (this.presetReloadSub === sub) this.presetReloadSub = undefined;
+            if (
+              version === this.householdVersion &&
+              listVersion === this.presetListVersion &&
+              !this.destroyed
+            ) {
+              this.presets.set(presets);
+              this.presetsLoaded.set(true);
+              this.presetError.set("");
+            }
+            done();
+          },
+          error: (e) => {
+            if (this.presetReloadSub === sub) this.presetReloadSub = undefined;
+            if (
+              version === this.householdVersion &&
+              listVersion === this.presetListVersion &&
+              !this.destroyed
+            )
+              this.presetError.set(message(e));
+            done();
+          },
+        }),
       );
-      if (
-        version !== this.householdVersion ||
-        listVersion !== this.presetListVersion ||
-        this.destroyed
-      )
-        return;
-      this.presets.set(presets);
-      this.presetsLoaded.set(true);
-      this.presetError.set("");
-    } catch (e) {
-      if (
-        version === this.householdVersion &&
-        listVersion === this.presetListVersion &&
-        !this.destroyed
-      )
-        this.presetError.set(message(e));
-    }
+    });
   }
-  async selectSnapshot(id: string) {
+  selectSnapshot(id: string): Promise<void> {
     const home = this.w.current()?.id;
-    if (!home) return;
-    const version = ++this.loadVersion;
+    if (!home) return Promise.resolve();
+    this.snapshotSub?.unsubscribe();
+    this.snapshotSub = undefined;
+    const settlePrev = this.cancelSnapshotPending;
+    this.cancelSnapshotPending = undefined;
+    settlePrev?.();
+    const householdVersion = this.householdVersion;
     this.invalidate();
     this.snapshotId = id;
     this.snapshot.set(null);
@@ -552,44 +541,78 @@ export class Modelling {
     this.loading.set(true);
     this.error.set("");
     this.validation.set("");
-    try {
-      const snapshot = await this.api.get<Snapshot>(
-        `households/${home}/snapshots/${id}`,
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (this.cancelSnapshotPending === done)
+          this.cancelSnapshotPending = undefined;
+        resolve();
+      };
+      this.cancelSnapshotPending = done;
+      const sub = new Subscription();
+      this.snapshotSub = sub;
+      sub.add(
+        this.snapshotsApi.get(home, id).subscribe({
+          next: (snapshot) => {
+            if (
+              this.destroyed ||
+              householdVersion !== this.householdVersion ||
+              this.snapshotSub !== sub
+            ) {
+              done();
+              return;
+            }
+            this.snapshotSub = undefined;
+            for (const item of snapshot.itemSnapshots)
+              this.groupNames.set(item.groupId, {
+                id: item.groupId,
+                name: item.groupName,
+                category: item.categoryName,
+              });
+            for (const a of snapshot.financedAssetSnapshots) {
+              this.assetNames.set(a.financedAssetId, {
+                id: a.financedAssetId,
+                name: a.assetName,
+                currency: a.currencyCode,
+                value: a.currentValuation,
+                debt: a.outstandingLoanBalance,
+              });
+              this.loans[a.financedAssetId] ??= newLoan(a.financedAssetId);
+            }
+            this.snapshot.set(snapshot);
+            if (
+              !this.assumptions.currencyCode &&
+              !this.hasContributions() &&
+              !this.selectedAssets().length
+            )
+              this.assumptions.currencyCode = this.currencies()[0] ?? "";
+            if (
+              !this.assumptions.currencies.length &&
+              this.assumptions.currencyCode
+            )
+              this.assumptions.currencies.push(
+                newPot(this.assumptions.currencyCode),
+              );
+            this.reconcileSelectedGroupCurrencies();
+            this.loading.set(false);
+            this.changed();
+            done();
+          },
+          error: (e) => {
+            if (this.snapshotSub === sub) {
+              this.snapshotSub = undefined;
+              if (householdVersion === this.householdVersion && !this.destroyed) {
+                this.error.set(message(e));
+                this.loading.set(false);
+              }
+            }
+            done();
+          },
+        }),
       );
-      if (version !== this.loadVersion || this.destroyed) return;
-      for (const item of snapshot.itemSnapshots)
-        this.groupNames.set(item.groupId, {
-          id: item.groupId,
-          name: item.groupName,
-          category: item.categoryName,
-        });
-      for (const a of snapshot.financedAssetSnapshots) {
-        this.assetNames.set(a.financedAssetId, {
-          id: a.financedAssetId,
-          name: a.assetName,
-          currency: a.currencyCode,
-          value: a.currentValuation,
-          debt: a.outstandingLoanBalance,
-        });
-        this.loans[a.financedAssetId] ??= newLoan(a.financedAssetId);
-      }
-      this.snapshot.set(snapshot);
-      if (
-        !this.assumptions.currencyCode &&
-        !this.hasContributions() &&
-        !this.selectedAssets().length
-      )
-        this.assumptions.currencyCode = this.currencies()[0] ?? "";
-      if (!this.assumptions.currencies.length && this.assumptions.currencyCode)
-        this.assumptions.currencies.push(newPot(this.assumptions.currencyCode));
-      this.reconcileSelectedGroupCurrencies();
-      this.loading.set(false);
-      this.changed();
-    } catch (e) {
-      if (version === this.loadVersion) this.error.set(message(e));
-    } finally {
-      if (version === this.loadVersion) this.loading.set(false);
-    }
+    });
   }
   hasContributions() {
     return this.assumptions.currencies.some(
@@ -647,16 +670,11 @@ export class Modelling {
     this.changed();
   }
   private reconcileSelectedGroupCurrencies() {
-    for (const item of this.snapshot()?.itemSnapshots ?? [])
-      if (
-        [...this.investmentGroups(), ...this.savingsGroups()].includes(
-          item.groupId,
-        ) &&
-        item.includeInHousehold &&
-        item.financialType === 1 &&
-        !this.potCodes().includes(item.currencyCode)
-      )
-        this.assumptions.currencies.push(newPot(item.currencyCode));
+    reconcileGroupCurrencyPots(
+      this.snapshot(),
+      [...this.investmentGroups(), ...this.savingsGroups()],
+      this.assumptions.currencies,
+    );
   }
   setAssets(ids: string[]) {
     this.selectedAssets.set(ids);
@@ -666,62 +684,14 @@ export class Modelling {
     this.changed();
   }
   private numericError() {
-    const a = this.assumptions;
-    const rate = (v: number | null, negative = true) =>
-      v !== null &&
-      Number.isFinite(v) &&
-      v <= 100 &&
-      (negative ? v > -100 : v >= 0);
-    const amount = (v: number | null) =>
-      v !== null && Number.isFinite(v) && v >= 0;
-    if (
-      !Number.isInteger(a.durationYears) ||
-      a.durationYears! < 1 ||
-      a.durationYears! > 100
-    )
-      return "Enter a whole duration from 1 to 100 years.";
-    if (!a.currencies.length) return "Add at least one currency pot.";
-    for (const pot of a.currencies) {
-      if (
-        !amount(pot.monthlyInvestmentContribution) ||
-        !amount(pot.monthlySavingsContribution)
-      )
-        return "Monthly contributions must be zero or a positive amount.";
-      if (
-        !rate(pot.annualInvestmentReturnPercent) ||
-        !rate(pot.annualSavingsInterestPercent)
-      )
-        return "Annual returns must be greater than −100% and at most 100%.";
-    }
-    if (!rate(a.annualInflationPercent))
-      return "Inflation must be greater than −100% and at most 100%.";
-    if (!a.currencyCode) return "Select a projection currency.";
-    if (a.expenseTarget) {
-      const target = a.expenseTarget;
-      if (!amount(target.annualExpenses) || target.annualExpenses! <= 0)
-        return "Enter annual expenses greater than zero.";
-      if (!target.currencyCode) return "Select an expense currency.";
-      if (
-        !rate(target.annualWithdrawalRatePercent, false) ||
-        target.annualWithdrawalRatePercent! <= 0
-      )
-        return "The withdrawal rate must be greater than zero and at most 100%.";
-    }
-    if (this.investmentGroups().some((id) => this.savingsGroups().includes(id)))
-      return "A group can only be included in one bucket.";
-    for (const id of this.selectedAssets()) {
-      const loan = this.loans[id];
-      if (
-        !loan ||
-        !amount(loan.monthlyLoanPaymentInAssetCurrency) ||
-        !amount(loan.extraMonthlyLoanPaymentInAssetCurrency) ||
-        !this.potCodes().includes(loan.investmentCurrencyAfterPayoff) ||
-        !rate(loan.annualLoanInterestPercent, false) ||
-        !rate(loan.annualAssetAppreciationPercent)
-      )
-        return "Check each loan's payment, interest (0–100%) and asset growth (greater than −100% to 100%).";
-    }
-    return "";
+    return validateProjectionScenario(
+      this.assumptions,
+      this.investmentGroups(),
+      this.savingsGroups(),
+      this.selectedAssets(),
+      this.loans,
+      this.potCodes(),
+    );
   }
   changed() {
     this.invalidate();
@@ -742,31 +712,35 @@ export class Modelling {
       this.result.set(null);
       return;
     }
-    const version = this.requestVersion;
     const home = this.w.current()!.id,
       snapshot = this.snapshotId;
     const inputs = this.inputs();
     this.pending.set(true);
-    this.timer = setTimeout(async () => {
-      try {
-        const result = await this.api.send<ProjectionRun>(
-          "POST",
-          `households/${home}/snapshots/${snapshot}/projection`,
-          { inputs },
-        );
-        if (version === this.requestVersion && !this.destroyed) {
-          this.result.set(result);
-        }
-      } catch (e) {
-        if (version === this.requestVersion && !this.destroyed) {
-          this.result.set(null);
-          this.error.set(message(e));
-        }
-      } finally {
-        if (version === this.requestVersion && !this.destroyed)
-          this.pending.set(false);
-      }
-    }, 300);
+    const sub = new Subscription();
+    this.projectionSub = sub;
+    sub.add(
+      timer(300)
+        .pipe(
+          switchMap(() =>
+            this.modellingApi.runProjection(home, snapshot, inputs),
+          ),
+        )
+        .subscribe({
+          next: (result) => {
+            if (this.projectionSub !== sub || this.destroyed) return;
+            this.projectionSub = undefined;
+            this.result.set(result);
+            this.pending.set(false);
+          },
+          error: (e) => {
+            if (this.projectionSub !== sub || this.destroyed) return;
+            this.projectionSub = undefined;
+            this.result.set(null);
+            this.error.set(message(e));
+            this.pending.set(false);
+          },
+        }),
+    );
   }
   assetName(id: string) {
     return this.assetNames.get(id)?.name ?? id;

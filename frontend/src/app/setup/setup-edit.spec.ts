@@ -6,7 +6,8 @@ import { MatSelectHarness } from "@angular/material/select/testing";
 import { MatButtonHarness } from "@angular/material/button/testing";
 import { MatDialog, MatDialogState } from "@angular/material/dialog";
 import { MatDialogHarness } from "@angular/material/dialog/testing";
-import { Api } from "../core/api";
+import { defer, from, of } from "rxjs";
+import { SetupApi } from "./setup-api";
 import { Household, Item, Asset } from "./models";
 import { Workspace } from "../core/workspace";
 import { Setup } from "./setup";
@@ -21,10 +22,10 @@ describe("Setup edit sidebars", () => {
     ],
   };
   let current: ReturnType<typeof signal<Household | null>>;
-  let send: ReturnType<typeof vi.fn>;
+  let send: ReturnType<typeof vi.fn<(...args: unknown[]) => Promise<unknown>>>;
   beforeEach(() => {
     current = signal<Household | null>(home);
-    send = vi.fn().mockResolvedValue({});
+    send = vi.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({});
     TestBed.configureTestingModule({
       providers: [
         {
@@ -35,7 +36,14 @@ describe("Setup edit sidebars", () => {
             load: vi.fn().mockResolvedValue(undefined),
           },
         },
-        { provide: Api, useValue: { send } },
+        {
+          provide: SetupApi,
+          useValue: {
+            save: (method: "POST" | "PUT", path: string, body: unknown) =>
+              defer(() => from(send(method, path, body))),
+            getSnapshotActivity: () => of(null),
+          },
+        },
       ],
     });
   });

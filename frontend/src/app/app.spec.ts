@@ -7,7 +7,12 @@ import { MatSelect, MatSelectChange } from "@angular/material/select";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./app";
 import { routes } from "./app.routes";
-import { Api } from "./core/api";
+import { HouseholdsApi } from "./core/households-api";
+import { SetupApi } from "./setup/setup-api";
+import { SnapshotsApi } from "./snapshots/snapshots-api";
+import { HistoryApi } from "./history/history-api";
+import { ModellingApi } from "./modelling/modelling-api";
+import { mockBudgetsApi, mockSpendingApi } from "../testing/api-mocks";
 import { Workspace } from "./core/workspace";
 import { Modelling } from "./modelling/modelling";
 import { SnapshotEditor } from "./snapshots/editor";
@@ -20,7 +25,7 @@ import { OutgoingOverview } from "./budgets/overview";
 import { budgetItem } from "../testing/budgets";
 import { SpendingSummary } from "./spending/summary";
 import { spendingDraft, spendingEntry, spendingItem, spendingRecord } from "../testing/spending";
-import { firstValueFrom, filter } from "rxjs";
+import { defer, firstValueFrom, filter, from } from "rxjs";
 import { MatDialog } from "@angular/material/dialog";
 
 async function setup(path: string, history = false) {
@@ -67,7 +72,72 @@ async function setup(path: string, history = false) {
     providers: [
       provideRouter(routes),
       ...(history ? provideLocationMocks() : []),
-      { provide: Api, useValue: { get, send, getText: async (path: string) => JSON.stringify(await get(path)) } },
+      mockBudgetsApi({ get, send }),
+      mockSpendingApi({ get, send }),
+      { provide: HouseholdsApi, useValue: { list: () => defer(() => from(get("households"))) } },
+      {
+        provide: SetupApi,
+        useValue: {
+          getCategories: (h: string) => defer(() => from(get(`households/${h}/categories`))),
+          getGroups: (h: string, c: string) => defer(() => from(get(`households/${h}/categories/${c}/groups`))),
+          getTrackedItems: (h: string) => defer(() => from(get(`households/${h}/tracked-items`))),
+          getFinancedAssets: (h: string) => defer(() => from(get(`households/${h}/financed-assets`))),
+          getSnapshotActivity: (h: string) => defer(() => from(get(`households/${h}/snapshots/activity`))),
+          save: (m: string, p: string, b: unknown) => defer(() => from(send(m, p, b))),
+          setRetirement: (h: string, k: string, id: string, isRetired: boolean) =>
+            defer(() => from(send("PUT", `households/${h}/${k}/${id}/retirement`, { isRetired }))),
+          removePerson: (h: string, p: string) =>
+            defer(() => from(send("DELETE", `households/${h}/people/${p}`, null))),
+        },
+      },
+      {
+        provide: SnapshotsApi,
+        useValue: {
+          list: (h: string) => defer(() => from(get(`households/${h}/snapshots`))),
+          get: (h: string, s: string) => defer(() => from(get(`households/${h}/snapshots/${s}`))),
+          getHouseholdSummary: (h: string, s: string) =>
+            defer(() => from(get(`households/${h}/snapshots/${s}/household-summary`))),
+          getIndividualHoldings: (h: string, s: string) =>
+            defer(() => from(get(`households/${h}/snapshots/${s}/individual-holdings`))),
+          getSummary: (h: string, s: string) =>
+            defer(() => from(get(`households/${h}/snapshots/${s}/summary`))),
+          getMergedSummary: (h: string, s: string) =>
+            defer(() => from(get(`households/${h}/snapshots/${s}/merged-summary`))),
+          retryExchangeRates: (h: string, s: string, expectedRevision: string) =>
+            defer(() => from(send("POST", `households/${h}/snapshots/${s}/exchange-rates/retry`, { expectedRevision }))),
+          create: (h: string, b: unknown) => defer(() => from(send("POST", `households/${h}/snapshots`, b))),
+          createNext: (h: string, b: unknown) => defer(() => from(send("POST", `households/${h}/snapshots/next`, b))),
+          correctValues: (h: string, s: string, b: unknown) =>
+            defer(() => from(send("PATCH", `households/${h}/snapshots/${s}/values`, b))),
+        },
+      },
+      {
+        provide: HistoryApi,
+        useValue: {
+          getSeries: (h: string, p: { from: string; to: string; intervalMonths: number; currency: string }) =>
+            defer(() =>
+              from(
+                get(
+                  `households/${h}/summary-history?from=${p.from}&to=${p.to}&intervalMonths=${p.intervalMonths}&currency=${p.currency}`,
+                ),
+              ),
+            ),
+        },
+      },
+      {
+        provide: ModellingApi,
+        useValue: {
+          listPresets: (h: string) => defer(() => from(get(`households/${h}/projection-presets`))),
+          savePreset: (h: string, id: string | null, b: unknown) =>
+            defer(() =>
+              from(send(id ? "PUT" : "POST", `households/${h}/projection-presets${id ? `/${id}` : ""}`, b)),
+            ),
+          deletePreset: (h: string, id: string) =>
+            defer(() => from(send("DELETE", `households/${h}/projection-presets/${id}`, null))),
+          runProjection: (h: string, s: string, inputs: unknown) =>
+            defer(() => from(send("POST", `households/${h}/snapshots/${s}/projection`, { inputs }))),
+        },
+      },
     ],
   });
   const fixture = TestBed.createComponent(App);
@@ -80,6 +150,10 @@ async function setup(path: string, history = false) {
     .query(By.directive(RouterOutlet))
     .injector.get(RouterOutlet);
   const page = outlet.component as Modelling | SnapshotEditor | SpendingSetup | SpendingItems | SpendingPurchase | RegularOutgoings | OutgoingPlans;
+  if (page instanceof SpendingSetup) {
+    await vi.waitFor(() => expect(page.lists().categories.loading || page.lists().merchants.loading).toBe(false));
+    fixture.detectChanges(); await fixture.whenStable();
+  }
   if (page instanceof SpendingPurchase) {
     await vi.waitFor(() => expect(page.lookupLoading()).toBe(false));
     fixture.detectChanges(); await fixture.whenStable();
@@ -245,6 +319,7 @@ it.each([
     page.beginEdit(spendingItem());
     page.change(true, "name", "Groceries draft");
   } else {
+    await vi.waitFor(() => expect(page.lists().categories.rows.length > 0 && page.lists().merchants.rows.length > 0).toBe(true));
     page.beginEdit("categories", entry);
     page.editName.set("Groceries draft");
   }

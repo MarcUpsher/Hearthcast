@@ -4,7 +4,7 @@ import { TestbedHarnessEnvironment } from "@angular/cdk/testing/testbed";
 import { MatButtonHarness } from "@angular/material/button/testing";
 import { MatSelectHarness } from "@angular/material/select/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Api } from "../core/api";
+import { mockBudgetsApi } from "../../testing/api-mocks";
 import { budgetItem } from "../../testing/budgets";
 import { deferred, spendingEntry } from "../../testing/spending";
 import { BudgetItem } from "./models";
@@ -17,7 +17,7 @@ describe("Allowance definition controls", () => {
   let changed = vi.fn<(item: BudgetItem) => void>(), selected = vi.fn<(item: BudgetItem) => void>();
   beforeEach(async () => {
     get = vi.fn(async () => []); send = vi.fn(async () => allowance()); changed = vi.fn(); selected = vi.fn();
-    TestBed.configureTestingModule({ providers: [{ provide: Api, useValue: { get, send } }] });
+    TestBed.configureTestingModule({ providers: [mockBudgetsApi({ get, send })] });
     fixture = TestBed.createComponent(AllowanceSetup); c = fixture.componentInstance;
     fixture.componentRef.setInput("household", "first"); fixture.componentRef.setInput("items", []);
     fixture.componentRef.setInput("categories", [spendingEntry("food")]); fixture.componentRef.setInput("currencies", [{ code: "GBP", minorUnits: 2 }, { code: "EUR", minorUnits: 2 }]);

@@ -1,17 +1,18 @@
 import { inject, Injectable, signal } from "@angular/core";
-import { Api } from "./api";
+import { firstValueFrom } from "rxjs";
+import { HouseholdsApi } from "./households-api";
 import { message } from "./api-errors";
 import { Household } from "../setup/models";
 
 @Injectable({ providedIn: "root" })
 export class Workspace {
-  api = inject(Api);
+  private readonly householdsApi = inject(HouseholdsApi);
   households = signal<Household[]>([]);
   current = signal<Household | null>(null);
   error = signal("");
   async load(id?: string) {
     try {
-      const rows = await this.api.get<Household[]>("households");
+      const rows = await firstValueFrom(this.householdsApi.list());
       this.households.set(rows);
       this.current.set(
         rows.find(

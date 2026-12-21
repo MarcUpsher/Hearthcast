@@ -5,7 +5,8 @@ import { MatButtonModule } from "@angular/material/button";
 import { MatDialog, MatDialogModule, MatDialogRef } from "@angular/material/dialog";
 import { MatInputModule } from "@angular/material/input";
 import { MatSelectModule } from "@angular/material/select";
-import { Api } from "../core/api";
+import { firstValueFrom } from "rxjs";
+import { SpendingApi } from "./spending-api";
 import { message } from "../core/api-errors";
 import { Workspace } from "../core/workspace";
 import { SpendingItem, SpendingItemDraft, SpendingSetupEntry, SpendingSetupStatus } from "./models";
@@ -24,7 +25,7 @@ const itemDraft = (item: SpendingItem): SpendingItemDraft => ({ code: item.code,
 })
 export class SpendingItems {
   readonly w = inject(Workspace);
-  private readonly api = inject(Api);
+  private readonly spendingApi = inject(SpendingApi);
   private readonly dialogs = inject(MatDialog);
   private readonly editPanel = viewChild.required<TemplateRef<unknown>>("editPanel");
   private readonly forms = viewChildren(NgForm);
@@ -93,9 +94,9 @@ export class SpendingItems {
     this.error.set("");
     try {
       const [rows, categories, merchants] = await Promise.all([
-        this.api.get<SpendingItem[]>(`households/${home}/spending/items?includeRetired=true`),
-        this.api.get<SpendingSetupEntry[]>(`households/${home}/spending/categories?includeRetired=true`),
-        this.api.get<SpendingSetupEntry[]>(`households/${home}/spending/merchants?includeRetired=true`),
+        firstValueFrom(this.spendingApi.getItems(home, true)),
+        firstValueFrom(this.spendingApi.getCategories(home, true)),
+        firstValueFrom(this.spendingApi.getMerchants(home, true)),
       ]);
       if (!current()) return;
       this.rows.set(rows);
@@ -175,9 +176,9 @@ export class SpendingItems {
     this.notice.set("");
     (edit ? this.editError : this.createError).set("");
     try {
-      const saved = await this.api.send<SpendingItem>(edit ? "PUT" : "POST",
-        `households/${home}/spending/items${edit ? "/" + item!.id + "/details" : ""}`,
-        edit ? details : itemCreateRequest(draft));
+      const saved = await firstValueFrom(
+        this.spendingApi.saveItem(home, edit ? item!.id : null, edit ? details : itemCreateRequest(draft)),
+      );
       if (!this.current(generation, home)) return;
       this.upsert(saved);
       if (edit) this.closeEditor();
@@ -196,7 +197,7 @@ export class SpendingItems {
     this.actionError.set("");
     this.notice.set("");
     try {
-      const saved = await this.api.send<SpendingItem>("PUT", `households/${home}/spending/items/${item.id}/retirement`, { isRetired: !item.isRetired });
+      const saved = await firstValueFrom(this.spendingApi.setItemRetirement(home, item.id, !item.isRetired));
       if (this.current(generation, home)) { this.upsert(saved); this.notice.set(`${saved.name} ${saved.isRetired ? "retired" : "restored"}.`); }
     } catch (error) {
       if (this.current(generation, home)) this.actionError.set(message(error));

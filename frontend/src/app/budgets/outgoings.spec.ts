@@ -9,7 +9,7 @@ import { MatSelectHarness } from "@angular/material/select/testing";
 import { MatFormFieldHarness } from "@angular/material/form-field/testing";
 import { MatInputHarness } from "@angular/material/input/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Api } from "../core/api";
+import { mockBudgetsApi, mockSpendingApi } from "../../testing/api-mocks";
 import { Workspace } from "../core/workspace";
 import { Household } from "../setup/models";
 import { RegularOutgoings } from "./outgoings";
@@ -32,7 +32,7 @@ describe("Regular outgoing setup", () => {
       return [budgetItem(id), budgetItem(id, { id: "old", code: "OLD", name: "Old outgoing", isRetired: true })];
     }); send = vi.fn();
     TestBed.configureTestingModule({ providers: [provideRouter([]),
-      { provide: Workspace, useValue: { current } }, { provide: Api, useValue: { get, send } }] });
+      { provide: Workspace, useValue: { current } }, mockBudgetsApi({ get, send }), mockSpendingApi({ get, send })] });
   });
   afterEach(() => { fixture?.destroy(); vi.restoreAllMocks(); });
   async function settle() { fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges(); }

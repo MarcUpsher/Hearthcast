@@ -18,7 +18,9 @@ import { ComponentFixture, TestBed } from "@angular/core/testing";
 import { provideRouter, Router } from "@angular/router";
 import { RouterTestingHarness } from "@angular/router/testing";
 import { describe, expect, it, vi } from "vitest";
-import { Api } from "../core/api";
+import { defer, from } from "rxjs";
+import { SnapshotsApi } from "../snapshots/snapshots-api";
+import { ModellingApi } from "./modelling-api";
 import { Workspace } from "../core/workspace";
 import { Modelling } from "./modelling";
 import { ProjectionRun, ProjectionPreset } from "./models";
@@ -146,7 +148,7 @@ async function setup(
         ? initialSnapshot
         : snapshot(path.split("/").at(-1));
   });
-  const send = vi.fn(async (): Promise<unknown> => report());
+  const send = vi.fn(async (..._args: unknown[]): Promise<unknown> => report());
   TestBed.configureTestingModule({
     providers: [
       provideRouter(
@@ -157,7 +159,33 @@ async function setup(
             ]
           : [],
       ),
-      { provide: Api, useValue: { get, send } },
+      {
+        provide: SnapshotsApi,
+        useValue: {
+          list: (h: string) => defer(() => from(get(`households/${h}/snapshots`))),
+          get: (h: string, s: string) => defer(() => from(get(`households/${h}/snapshots/${s}`))),
+        },
+      },
+      {
+        provide: ModellingApi,
+        useValue: {
+          listPresets: (h: string) => defer(() => from(get(`households/${h}/projection-presets`))),
+          savePreset: (h: string, id: string | null, body: unknown) =>
+            defer(() =>
+              from(
+                send(
+                  id ? "PUT" : "POST",
+                  `households/${h}/projection-presets${id ? `/${id}` : ""}`,
+                  body,
+                ),
+              ),
+            ),
+          deletePreset: (h: string, id: string) =>
+            defer(() => from(send("DELETE", `households/${h}/projection-presets/${id}`, null))),
+          runProjection: (h: string, s: string, inputs: unknown) =>
+            defer(() => from(send("POST", `households/${h}/snapshots/${s}/projection`, { inputs }))),
+        },
+      },
       { provide: Workspace, useValue: { current } },
     ],
   });

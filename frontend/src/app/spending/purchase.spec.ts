@@ -9,7 +9,7 @@ import { HttpErrorResponse } from "@angular/common/http";
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from "@angular/router";
 import { BehaviorSubject } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Api } from "../core/api";
+import { mockSpendingApi } from "../../testing/api-mocks";
 import { Workspace } from "../core/workspace";
 import { Household } from "../setup/models";
 import { SpendingPurchase } from "./purchase";
@@ -36,7 +36,7 @@ describe("Purchase creation, view and editing", () => {
     });
     send = vi.fn();
     TestBed.configureTestingModule({ providers: [provideRouter([]),
-      { provide: Workspace, useValue: { current } }, { provide: Api, useValue: { get, send } }] });
+      { provide: Workspace, useValue: { current } }, mockSpendingApi({ get, send })] });
   });
   afterEach(() => { fixture?.destroy(); vi.restoreAllMocks(); });
   async function settle() { fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges(); }

@@ -2,10 +2,10 @@ import { afterNextRender, Component, DestroyRef, HostListener, Injector, effect,
 import { ViewportScroller } from "@angular/common";
 import { ActivatedRoute, Router, RouterLink } from "@angular/router";
 import { toSignal } from "@angular/core/rxjs-interop";
-import { map } from "rxjs";
+import { firstValueFrom, map } from "rxjs";
+import { SpendingApi } from "./spending-api";
 import { HttpErrorResponse } from "@angular/common/http";
 import { MatButtonModule } from "@angular/material/button";
-import { Api } from "../core/api";
 import { message } from "../core/api-errors";
 import { Workspace } from "../core/workspace";
 import { SpendingCapture } from "./capture";
@@ -20,7 +20,7 @@ import { SpendingCurrency, SpendingItem, SpendingRecord, SpendingSetupEntry } fr
 })
 export class SpendingPurchase {
   readonly w = inject(Workspace);
-  private readonly api = inject(Api);
+  private readonly spendingApi = inject(SpendingApi);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly navigation = inject(SpendingHistoryNavigation);
@@ -92,10 +92,10 @@ export class SpendingPurchase {
     this.lookupLoading.set(true); this.lookupError.set("");
     try {
       const [categories, merchants, items, currencies] = await Promise.all([
-        this.api.get<SpendingSetupEntry[]>(`households/${home}/spending/categories?includeRetired=true`),
-        this.api.get<SpendingSetupEntry[]>(`households/${home}/spending/merchants?includeRetired=true`),
-        this.api.get<SpendingItem[]>(`households/${home}/spending/items?includeRetired=true`),
-        this.api.get<SpendingCurrency[]>(`households/${home}/spending/currencies`),
+        firstValueFrom(this.spendingApi.getCategories(home, true)),
+        firstValueFrom(this.spendingApi.getMerchants(home, true)),
+        firstValueFrom(this.spendingApi.getItems(home, true)),
+        firstValueFrom(this.spendingApi.getCurrencies(home)),
       ]);
       if (current()) { this.categories.set(categories); this.merchants.set(merchants); this.items.set(items); this.currencies.set(currencies); }
     } catch (error) { if (current()) this.lookupError.set(message(error)); }
@@ -108,7 +108,7 @@ export class SpendingPurchase {
     const current = () => this.current(generation, home) && version === this.detailVersion && this.recordId() === id;
     this.detailLoading.set(true); this.detailError.set("");
     try {
-      const record = this.requireRecord(await this.api.get<SpendingRecord>(`households/${home}/spending/records/${id}`), home, id);
+      const record = this.requireRecord(await firstValueFrom(this.spendingApi.getRecord(home, id)), home, id);
       if (current()) {
         this.selected.set(record); this.needsReload.update(ids => { const next = new Set(ids); next.delete(id); return next; });
         this.notice.set(this.navigation.takeNotice(home, id));
@@ -128,7 +128,7 @@ export class SpendingPurchase {
     const current = () => this.current(generation, home) && version === this.detailVersion && this.selected()?.id === selected.id;
     this.detailLoading.set(true); this.detailError.set("");
     try {
-      const record = this.requireRecord(await this.api.get<SpendingRecord>(`households/${home}/spending/records/${selected.id}`), home, selected.id);
+      const record = this.requireRecord(await firstValueFrom(this.spendingApi.getRecord(home, selected.id)), home, selected.id);
       if (!current()) return;
       this.selected.set(record);
       if (record.isVoided || record.kind !== "Payment") { this.detailError.set("This record cannot be edited."); return; }
@@ -167,7 +167,7 @@ export class SpendingPurchase {
     if (!window.confirm("Void this accidental record? It will be excluded from spending totals and retained in history.")) return;
     this.voiding.set(true); this.detailError.set(""); this.notice.set("");
     try {
-      const record = this.requireRecord(await this.api.send<SpendingRecord>("POST", `households/${home}/spending/records/${selected.id}/void`, { expectedRevision: selected.revision }), home, selected.id);
+      const record = this.requireRecord(await firstValueFrom(this.spendingApi.voidRecord(home, selected.id, selected.revision)), home, selected.id);
       if (!this.current(generation, home)) return;
       this.selected.set(record); this.notice.set("Record voided and retained in history."); this.navigation.changed(home);
     } catch (error) {

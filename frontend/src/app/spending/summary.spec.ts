@@ -6,7 +6,7 @@ import { TestbedHarnessEnvironment } from "@angular/cdk/testing/testbed";
 import { MatButtonHarness } from "@angular/material/button/testing";
 import { MatInputHarness } from "@angular/material/input/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Api } from "../core/api";
+import { mockSpendingApi } from "../../testing/api-mocks";
 import { Workspace } from "../core/workspace";
 import { Household } from "../setup/models";
 import { SpendingSummary } from "./summary";
@@ -33,7 +33,7 @@ describe("Recorded spending category report", () => {
       return report(path.split("/")[1], { from: url.searchParams.get("from")!, to: url.searchParams.get("to")! });
     }); send = vi.fn();
     TestBed.configureTestingModule({ providers: [provideRouter([]),
-      { provide: Workspace, useValue: { current } }, { provide: Api, useValue: { get, send, getText: async (path: string) => JSON.stringify(await get(path)) } }] });
+      { provide: Workspace, useValue: { current } }, mockSpendingApi({ get, send })] });
   });
   afterEach(() => { fixture?.destroy(); vi.restoreAllMocks(); });
   async function settle() { fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges(); }
@@ -114,11 +114,11 @@ describe("Recorded spending category report", () => {
     expect(fixture.nativeElement.querySelectorAll("table")).toHaveLength(0);
   });
   it("retains the last report under its own dates on failure and retries the requested range", async () => {
-    const c = await page(), previous = c.report(); c.change("from", "2026-12-01"); c.change("to", "2026-12-31");
+    const c = await page(), previous = c.report(); c.change("from", "2025-11-01"); c.change("to", "2025-11-30");
     get.mockRejectedValueOnce(new Error("Report unavailable")); await c.load(); await settle();
     expect(c.error()).toBe("Report unavailable"); expect(c.report()).toBe(previous); expect(c.changed()).toBe(true);
     expect(fixture.nativeElement.textContent).toContain("Apply the range to update the report below");
-    await c.load(); expect(c.report()?.from).toBe("2026-12-01"); expect(c.error()).toBe("");
+    await c.load(); expect(c.report()?.from).toBe("2025-11-01"); expect(c.error()).toBe("");
   });
   it("does not present a missing household as a successful empty report", async () => {
     get.mockRejectedValue(new HttpErrorResponse({ status: 404, error: { detail: "Household not found" } })); const c = await page();

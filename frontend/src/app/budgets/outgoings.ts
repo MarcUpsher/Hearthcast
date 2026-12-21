@@ -5,7 +5,9 @@ import { MatButtonModule } from "@angular/material/button";
 import { MatDialog, MatDialogModule, MatDialogRef } from "@angular/material/dialog";
 import { MatInputModule } from "@angular/material/input";
 import { MatSelectModule } from "@angular/material/select";
-import { Api } from "../core/api";
+import { firstValueFrom } from "rxjs";
+import { BudgetsApi } from "./budgets-api";
+import { SpendingApi } from "../spending/spending-api";
 import { message } from "../core/api-errors";
 import { Workspace } from "../core/workspace";
 import { SpendingCurrency, SpendingSetupEntry, SpendingSetupStatus } from "../spending/models";
@@ -28,7 +30,8 @@ const itemDraft = (item: BudgetItem): BudgetItemDraft => ({ code: item.code, nam
 })
 export class RegularOutgoings {
   readonly w = inject(Workspace);
-  private readonly api = inject(Api);
+  private readonly budgetsApi = inject(BudgetsApi);
+  private readonly spendingApi = inject(SpendingApi);
   private readonly dialogs = inject(MatDialog);
   private readonly editPanel = viewChild.required<TemplateRef<unknown>>("editPanel");
   private readonly forms = viewChildren(NgForm);
@@ -95,10 +98,10 @@ export class RegularOutgoings {
     this.refreshDate(); this.loading.set(true); this.error.set("");
     try {
       const [rows, categories, merchants, currencies] = await Promise.all([
-        this.api.get<BudgetItem[]>(`households/${home}/budgets/items?includeRetired=true`),
-        this.api.get<SpendingSetupEntry[]>(`households/${home}/spending/categories?includeRetired=true`),
-        this.api.get<SpendingSetupEntry[]>(`households/${home}/spending/merchants?includeRetired=true`),
-        this.api.get<SpendingCurrency[]>(`households/${home}/spending/currencies`),
+        firstValueFrom(this.budgetsApi.getItems(home, true)),
+        firstValueFrom(this.spendingApi.getCategories(home, true)),
+        firstValueFrom(this.spendingApi.getMerchants(home, true)),
+        firstValueFrom(this.spendingApi.getCurrencies(home)),
       ]);
       if (current()) { this.rows.set(rows.filter(row => row.kind !== "Allowance")); this.categories.set(categories); this.merchants.set(merchants); this.currencies.set(currencies); }
     } catch (error) { if (current()) this.error.set(message(error)); }
@@ -161,8 +164,9 @@ export class RegularOutgoings {
       currencyCode: draft.currencyCode, frequency: draft.frequency, intervalCount: Number(draft.intervalCount), notes: draft.notes.trim() ? draft.notes : null, paymentAnchorDate: draft.paymentAnchorDate || null };
     this.saving.set(true); this.notice.set(""); this.actionError.set(""); (edit ? this.editError : this.createError).set("");
     try {
-      const saved = await this.api.send<BudgetItem>(edit ? "PUT" : "POST", `households/${home}/budgets/items${edit ? "/" + item!.id + "/details" : ""}`,
-        edit ? details : { ...details, code: draft.code });
+      const saved = await firstValueFrom(
+        this.budgetsApi.saveItem(home, edit ? item!.id : null, edit ? details : { ...details, code: draft.code }),
+      );
       if (!this.current(home, generation)) return;
       this.rows.update(rows => [...rows.filter(row => row.id !== saved.id), saved]);
       if (edit) this.closeEditor();
@@ -176,7 +180,7 @@ export class RegularOutgoings {
     const home = this.home!, generation = this.generation;
     this.saving.set(true); this.actionError.set(""); this.notice.set("");
     try {
-      const saved = await this.api.send<BudgetItem>("PUT", `households/${home}/budgets/items/${item.id}/retirement`, { isRetired: !item.isRetired });
+      const saved = await firstValueFrom(this.budgetsApi.setItemRetirement(home, item.id, !item.isRetired));
       if (this.current(home, generation)) { this.rows.update(rows => rows.map(row => row.id === saved.id ? saved : row)); this.notice.set(`${saved.name} ${saved.isRetired ? "retired" : "restored"}.`); }
     } catch (error) { if (this.current(home, generation)) this.actionError.set(message(error)); }
     finally { if (this.current(home, generation)) this.saving.set(false); }

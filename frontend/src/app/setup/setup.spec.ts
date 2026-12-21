@@ -1,6 +1,7 @@
 import { TestBed } from "@angular/core/testing";
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { Api } from "../core/api";
+import { of } from "rxjs";
+import { SetupApi } from "./setup-api";
 import { Workspace } from "../core/workspace";
 import { SnapshotActivity } from "../snapshots/models";
 import { Item, Asset } from "./models";
@@ -14,7 +15,9 @@ import { MatSelectHarness } from "@angular/material/select/testing";
 
 describe("Setup snapshot activity", () => {
   let c: Setup;
+  let saveSpy: ReturnType<typeof vi.fn>;
   beforeEach(() => {
+    saveSpy = vi.fn(() => of({}));
     TestBed.configureTestingModule({
       providers: [
         {
@@ -24,7 +27,17 @@ describe("Setup snapshot activity", () => {
             path: (p = "") => "households/home/" + p,
           },
         },
-        { provide: Api, useValue: { send: vi.fn() } },
+        {
+          provide: SetupApi,
+          useValue: {
+            save: saveSpy,
+            getCategories: () => of([]),
+            getTrackedItems: () => of([]),
+            getFinancedAssets: () => of([]),
+            getGroups: () => of([]),
+            getSnapshotActivity: () => of(null),
+          },
+        },
       ],
     });
     c = TestBed.runInInjectionContext(() => new Setup());
@@ -268,7 +281,7 @@ describe("Setup snapshot activity", () => {
     await vi.waitFor(async () => {
       expect(await root.getAllHarnesses(MatDialogHarness)).toHaveLength(0);
     });
-    expect(c.api.send).not.toHaveBeenCalled();
+    expect(saveSpy).not.toHaveBeenCalled();
     expect(row.name).toBe("Original");
   });
   it("searches optional institution and fund metadata alongside the item name", () => {

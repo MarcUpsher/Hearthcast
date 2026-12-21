@@ -2,7 +2,8 @@ import { Component, DestroyRef, computed, effect, inject, signal, untracked } fr
 import { FormsModule } from "@angular/forms";
 import { MatButtonModule } from "@angular/material/button";
 import { MatInputModule } from "@angular/material/input";
-import { Api } from "../core/api";
+import { Subscription } from "rxjs";
+import { SpendingApi } from "./spending-api";
 import { message } from "../core/api-errors";
 import { Workspace } from "../core/workspace";
 import { localToday, spendingDate, validSpendingDate } from "./amounts";
@@ -17,10 +18,10 @@ import { parseSpendingSummary, reportDecimalPlaces, reportMoney } from "./summar
 })
 export class SpendingSummary {
   readonly w = inject(Workspace);
-  private readonly api = inject(Api);
+  private readonly spendingApi = inject(SpendingApi);
   private home: string | null = null;
-  private generation = 0;
-  private version = 0;
+  private loadSub?: Subscription;
+  private cancelPending?: () => void;
   private destroyed = false;
   readonly range = signal<SpendingRange>(presetRange("thisMonth")!);
   readonly month = signal(localToday().slice(0, 7));
@@ -44,16 +45,20 @@ export class SpendingSummary {
       const home = this.w.current()?.id ?? null;
       untracked(() => {
         if (home === this.home) return;
-        this.home = home; this.generation++;
+        this.home = home; this.cancelLoad();
         this.report.set(null); this.loading.set(false); this.error.set("");
         this.range.set(presetRange("thisMonth")!); this.month.set(localToday().slice(0, 7));
         if (home) void this.load();
       });
     });
-    inject(DestroyRef).onDestroy(() => { this.destroyed = true; this.generation++; });
+    inject(DestroyRef).onDestroy(() => { this.destroyed = true; this.cancelLoad(); });
   }
-  private current(home: string, generation: number, version: number) {
-    return !this.destroyed && generation === this.generation && this.w.current()?.id === home && version === this.version;
+  private cancelLoad() {
+    this.loadSub?.unsubscribe();
+    this.loadSub = undefined;
+    const settle = this.cancelPending;
+    this.cancelPending = undefined;
+    settle?.();
   }
   change(field: keyof SpendingRange, value: string) { this.range.update(range => ({ ...range, [field]: value })); this.error.set(""); }
   changed() { const report = this.report(), range = this.range(); return !!report && (report.from !== range.from || report.to !== range.to); }
@@ -67,20 +72,50 @@ export class SpendingSummary {
     if (!range) { this.error.set("Choose a valid month and year."); return; }
     this.range.set(range); await this.load();
   }
-  async load() {
-    const home = this.home, generation = this.generation, range = { ...this.range() };
-    if (!home || this.w.current()?.id !== home || this.destroyed) return;
+  load(): Promise<void> {
+    const home = this.home, range = { ...this.range() };
+    if (!home || this.w.current()?.id !== home || this.destroyed) return Promise.resolve();
     if (!validSpendingDate(range.from) || !validSpendingDate(range.to) || range.from > range.to) {
-      this.error.set("Supply valid From and To dates, with From on or before To."); return;
+      this.error.set("Supply valid From and To dates, with From on or before To."); return Promise.resolve();
     }
-    const version = ++this.version;
+    this.cancelLoad();
     this.loading.set(true); this.error.set("");
-    try {
-      const query = new URLSearchParams(range);
-      const report = parseSpendingSummary(await this.api.getText(`households/${home}/spending/summary?${query}`));
-      if (this.current(home, generation, version)) this.report.set(report);
-    } catch (error) { if (this.current(home, generation, version)) this.error.set(message(error)); }
-    finally { if (this.current(home, generation, version)) this.loading.set(false); }
+    const query = new URLSearchParams(range);
+    return new Promise<void>(resolve => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (this.cancelPending === done) this.cancelPending = undefined;
+        resolve();
+      };
+      this.cancelPending = done;
+      const sub = new Subscription();
+      this.loadSub = sub;
+      sub.add(
+        this.spendingApi.getSummaryText(home, query).subscribe({
+          next: text => {
+            if (this.destroyed || this.loadSub !== sub) { done(); return; }
+            this.loadSub = undefined;
+            try {
+              this.report.set(parseSpendingSummary(text));
+            } catch (error) {
+              this.error.set(message(error));
+            }
+            this.loading.set(false);
+            done();
+          },
+          error: error => {
+            if (this.loadSub === sub) {
+              this.loadSub = undefined;
+              this.error.set(message(error));
+              this.loading.set(false);
+            }
+            done();
+          },
+        }),
+      );
+    });
   }
   warningMoney(warning: SpendingReceiptWarning, value: string) {
     // Warning responses omit precision. Use the currency's maximum saved report

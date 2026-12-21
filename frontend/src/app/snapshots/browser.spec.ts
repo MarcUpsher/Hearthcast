@@ -1,7 +1,8 @@
 import { TestBed } from "@angular/core/testing";
 import { provideRouter } from "@angular/router";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { Api } from "../core/api";
+import { defer, from, of } from "rxjs";
+import { SnapshotsApi } from "./snapshots-api";
 import { Workspace } from "../core/workspace";
 import { Report, ReportGroup, MergedView } from "../summaries/models";
 import { Snapshot } from "./models";
@@ -16,7 +17,7 @@ describe("Snapshot rendering", () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        { provide: Api, useValue: {} },
+        { provide: SnapshotsApi, useValue: { list: () => of([]) } },
         { provide: Workspace, useValue: { current: () => null } },
       ],
     });
@@ -178,11 +179,25 @@ describe("Snapshot rendering", () => {
       TestBed.configureTestingModule({
         providers: [
           provideRouter([]),
-          { provide: Api, useValue: { get } },
+          {
+            provide: SnapshotsApi,
+            useValue: {
+              list: (h: string) => defer(() => from(get(`households/${h}/snapshots`))),
+              get: (h: string, s: string) => defer(() => from(get(`households/${h}/snapshots/${s}`))),
+              getHouseholdSummary: (h: string, s: string) =>
+                defer(() => from(get(`households/${h}/snapshots/${s}/household-summary`))),
+              getIndividualHoldings: (h: string, s: string) =>
+                defer(() => from(get(`households/${h}/snapshots/${s}/individual-holdings`))),
+              getSummary: (h: string, s: string) =>
+                defer(() => from(get(`households/${h}/snapshots/${s}/summary`))),
+              getMergedSummary: (h: string, s: string) =>
+                defer(() => from(get(`households/${h}/snapshots/${s}/merged-summary`))),
+            },
+          },
           {
             provide: Workspace,
             useValue: {
-              current: () => null,
+              current: () => ({ id: "example" }),
               path: (path: string) => "households/example/" + path,
             },
           },
@@ -225,11 +240,18 @@ describe("Snapshot rendering", () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        { provide: Api, useValue: { send } },
+        {
+          provide: SnapshotsApi,
+          useValue: {
+            list: () => of([]),
+            retryExchangeRates: (h: string, s: string, expectedRevision: string) =>
+              defer(() => from(send("POST", `households/${h}/snapshots/${s}/exchange-rates/retry`, { expectedRevision }))),
+          },
+        },
         {
           provide: Workspace,
           useValue: {
-            current: () => null,
+            current: () => ({ id: "example" }),
             path: (path: string) => "households/example/" + path,
           },
         },
@@ -266,7 +288,7 @@ describe("Snapshot rendering", () => {
       imports: [SnapshotBrowser],
       providers: [
         provideRouter([]),
-        { provide: Api, useValue: {} },
+        { provide: SnapshotsApi, useValue: { list: () => of([]) } },
         { provide: Workspace, useValue: { current: () => null } },
       ],
     });
@@ -364,7 +386,7 @@ describe("Snapshot rendering", () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        { provide: Api, useValue: {} },
+        { provide: SnapshotsApi, useValue: { list: () => of([]) } },
         { provide: Workspace, useValue: { current: () => null } },
       ],
     });
@@ -469,7 +491,7 @@ describe("Snapshot rendering", () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        { provide: Api, useValue: {} },
+        { provide: SnapshotsApi, useValue: { list: () => of([]) } },
         { provide: Workspace, useValue: { current: () => null } },
       ],
     });
@@ -550,7 +572,7 @@ describe("Snapshot rendering", () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        { provide: Api, useValue: {} },
+        { provide: SnapshotsApi, useValue: { list: () => of([]) } },
         { provide: Workspace, useValue: { current: () => null } },
       ],
     });

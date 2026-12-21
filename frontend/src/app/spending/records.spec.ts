@@ -3,7 +3,7 @@ import { ComponentFixture, TestBed } from "@angular/core/testing";
 import { ViewportScroller } from "@angular/common";
 import { provideRouter } from "@angular/router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Api } from "../core/api";
+import { mockSpendingApi } from "../../testing/api-mocks";
 import { Workspace } from "../core/workspace";
 import { Household } from "../setup/models";
 import { SpendingRecords } from "./records";
@@ -23,7 +23,7 @@ describe("Purchases & history list", () => {
     get = vi.fn(async (path: string) => ({ records: [spendingRecord(path.split("/")[1])], nextCursor: null, pageSize: 25 }));
     send = vi.fn();
     TestBed.configureTestingModule({ providers: [provideRouter([]),
-      { provide: ViewportScroller, useValue: viewport }, { provide: Workspace, useValue: { current } }, { provide: Api, useValue: { get, send } }] });
+      { provide: ViewportScroller, useValue: viewport }, { provide: Workspace, useValue: { current } }, mockSpendingApi({ get, send })] });
   });
   afterEach(() => { fixture?.destroy(); vi.restoreAllMocks(); });
   async function settle() { fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges(); }

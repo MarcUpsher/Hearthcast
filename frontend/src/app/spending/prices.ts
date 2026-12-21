@@ -5,7 +5,8 @@ import { FormsModule, NgForm } from "@angular/forms";
 import { MatButtonModule } from "@angular/material/button";
 import { MatInputModule } from "@angular/material/input";
 import { MatSelectModule } from "@angular/material/select";
-import { Api } from "../core/api";
+import { firstValueFrom } from "rxjs";
+import { SpendingApi } from "./spending-api";
 import { message } from "../core/api-errors";
 import { MoneyInput } from "../core/money";
 import { Workspace } from "../core/workspace";
@@ -26,7 +27,7 @@ export class SpendingPrices {
   readonly merchants = input<SpendingSetupEntry[]>([]);
   readonly disabled = input(false);
   readonly close = output<void>();
-  private readonly api = inject(Api);
+  private readonly spendingApi = inject(SpendingApi);
   private readonly w = inject(Workspace);
   private home: string | null = null;
   private itemId: string | null = null;
@@ -79,7 +80,7 @@ export class SpendingPrices {
     this.loading.set(true);
     this.loadError.set("");
     try {
-      const rows = await this.api.get<SpendingUsualPrice[]>(`households/${home}/spending/items/${itemId}/usual-prices`);
+      const rows = await firstValueFrom(this.spendingApi.getItemUsualPrices(home, itemId));
       if (current()) {
         this.rows.set(rows);
         const editing = this.editing();
@@ -146,8 +147,7 @@ export class SpendingPrices {
     this.error.set("");
     this.notice.set("");
     try {
-      const saved = await this.api.send<SpendingUsualPrice>(editing ? "PUT" : "POST",
-        `households/${home}/spending/usual-prices${editing ? "/" + editing.id : ""}`, body);
+      const saved = await firstValueFrom(this.spendingApi.saveUsualPrice(home, editing ? editing.id : null, body));
       if (!this.current(generation, home, itemId)) return;
       this.upsert(saved);
       this.saving.set(false);
@@ -171,7 +171,7 @@ export class SpendingPrices {
     const current = () => this.current(generation, home, itemId) && version === this.requestVersion;
     this.loading.set(true);
     try {
-      const saved = await this.api.get<SpendingUsualPrice>(`households/${home}/spending/usual-prices/${editing.id}`);
+      const saved = await firstValueFrom(this.spendingApi.getUsualPrice(home, editing.id));
       if (!current() || this.editing() !== editing) return;
       this.upsert(saved);
       this.editing.set(saved);

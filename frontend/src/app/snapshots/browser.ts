@@ -1,6 +1,6 @@
 import { MergedAmountCell } from "./merged-amount";
 import { money } from "../core/money";
-import { Component, effect, inject, signal } from "@angular/core";
+import { Component, DestroyRef, effect, inject, signal } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { RouterLink, ActivatedRoute, Router } from "@angular/router";
@@ -8,7 +8,8 @@ import { MatButtonModule } from "@angular/material/button";
 import { MatFormFieldModule } from "@angular/material/form-field";
 import { MatSelectModule } from "@angular/material/select";
 import { MatInputModule } from "@angular/material/input";
-import { Api } from "../core/api";
+import { Subscription, firstValueFrom, forkJoin } from "rxjs";
+import { SnapshotsApi } from "./snapshots-api";
 import { Workspace } from "../core/workspace";
 import { Inventory, Snapshot, SavedItem, SavedAsset } from "./models";
 import {
@@ -35,7 +36,7 @@ import { message } from "../core/api-errors";
 })
 export class SnapshotBrowser {
   w = inject(Workspace);
-  api = inject(Api);
+  private readonly snapshotsApi = inject(SnapshotsApi);
   route = inject(ActivatedRoute);
   router = inject(Router);
   inventory = signal<Inventory[]>([]);
@@ -97,38 +98,80 @@ export class SnapshotBrowser {
   }
   search = "";
   currency = "";
-  private generation = 0;
+  private loadSub?: Subscription;
+  private cancelPending?: () => void;
+  private destroyed = false;
   constructor() {
+    inject(DestroyRef).onDestroy(() => {
+      this.destroyed = true;
+      this.cancelLoad();
+    });
     effect(() => {
       const id = this.w.current()?.id;
-      this.generation++;
+      this.cancelLoad();
       this.saved.set(null);
       this.inventory.set([]);
       if (id) void this.load();
     });
   }
-  async load() {
-    const g = ++this.generation;
+  private cancelLoad() {
+    this.loadSub?.unsubscribe();
+    this.loadSub = undefined;
+    const settle = this.cancelPending;
+    this.cancelPending = undefined;
+    settle?.();
+  }
+  load(): Promise<void> {
+    this.cancelLoad();
+    const householdId = this.w.current()?.id;
+    if (!householdId) return Promise.resolve();
     this.busy.set(true);
     this.error.set("");
-    try {
-      const rows = await this.api.get<Inventory[]>(this.w.path("snapshots"));
-      if (g !== this.generation) return;
-      this.inventory.set(rows);
-      const query = this.route.snapshot.queryParamMap.get("snapshot");
-      const choice =
-        rows.find((s) => s.id === (query ?? this.selected)) ?? rows[0];
-      if (choice) {
-        this.selected = choice.id;
-        this.year = choice.snapshotDate.slice(0, 4);
-        await this.open();
-      } else this.busy.set(false);
-    } catch (e) {
-      if (g === this.generation) {
-        this.error.set(message(e));
-        this.busy.set(false);
-      }
-    }
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (this.cancelPending === done) this.cancelPending = undefined;
+        resolve();
+      };
+      this.cancelPending = done;
+      const sub = new Subscription();
+      this.loadSub = sub;
+      sub.add(
+        this.snapshotsApi.list(householdId).subscribe({
+          next: (rows) => {
+            if (this.destroyed || this.loadSub !== sub) {
+              done();
+              return;
+            }
+            this.inventory.set(rows);
+            const query = this.route.snapshot.queryParamMap.get("snapshot");
+            const choice =
+              rows.find((s) => s.id === (query ?? this.selected)) ?? rows[0];
+            if (choice) {
+              this.selected = choice.id;
+              this.year = choice.snapshotDate.slice(0, 4);
+              this.loadSub = undefined;
+              this.cancelPending = undefined;
+              void this.open().then(done);
+            } else {
+              this.loadSub = undefined;
+              this.busy.set(false);
+              done();
+            }
+          },
+          error: (e) => {
+            if (this.loadSub === sub) {
+              this.loadSub = undefined;
+              this.error.set(message(e));
+              this.busy.set(false);
+            }
+            done();
+          },
+        }),
+      );
+    });
   }
   years() {
     return [
@@ -145,65 +188,100 @@ export class SnapshotBrowser {
       void this.open();
     }
   }
-  async open() {
-    const g = ++this.generation;
+  open(): Promise<void> {
+    this.cancelLoad();
+    const householdId = this.w.current()?.id;
+    if (!householdId) return Promise.resolve();
     this.busy.set(true);
     this.error.set("");
     this.saved.set(null);
     this.mergedReport.set(null);
-    try {
-      const base = this.w.path("snapshots/" + this.selected);
-      const [saved, household, individual, all, merged] = await Promise.all([
-        this.api.get<Snapshot>(base),
-        this.api.get<Report>(base + "/household-summary"),
-        this.api.get<Report>(base + "/individual-holdings"),
-        this.api.get<Report>(base + "/summary"),
-        this.api.get<MergedReport>(base + "/merged-summary"),
-      ]);
-      if (g !== this.generation) return;
-      const reports = [household, individual, all] as Report[];
-      if (
-        [...reports, merged].some(
-          (report) => report?.revision && report.revision !== saved.revision,
-        )
-      )
-        throw new Error(
-          "Snapshot changed while loading. Reload to see consistent totals and rates.",
-        );
-      this.saved.set(saved);
-      this.reports.set(reports);
-      this.mergedReport.set(merged ?? null);
-      if (!this.people().some((p) => p.person.personId === this.person))
-        this.changeView();
-      void this.router.navigate([], {
-        queryParams: { snapshot: this.selected },
-        replaceUrl: true,
-      });
-    } catch (e) {
-      if (g === this.generation) this.error.set(message(e));
-    } finally {
-      if (g === this.generation) this.busy.set(false);
-    }
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (this.cancelPending === done) this.cancelPending = undefined;
+        resolve();
+      };
+      this.cancelPending = done;
+      const snapshotId = this.selected;
+      const sub = new Subscription();
+      this.loadSub = sub;
+      sub.add(
+        forkJoin([
+          this.snapshotsApi.get(householdId, snapshotId),
+          this.snapshotsApi.getHouseholdSummary(householdId, snapshotId),
+          this.snapshotsApi.getIndividualHoldings(householdId, snapshotId),
+          this.snapshotsApi.getSummary(householdId, snapshotId),
+          this.snapshotsApi.getMergedSummary(householdId, snapshotId),
+        ]).subscribe({
+          next: ([saved, household, individual, all, merged]) => {
+            if (this.destroyed || this.loadSub !== sub) {
+              done();
+              return;
+            }
+            this.loadSub = undefined;
+            const reports = [household, individual, all] as Report[];
+            if (
+              [...reports, merged].some(
+                (report) => report?.revision && report.revision !== saved.revision,
+              )
+            ) {
+              this.error.set(
+                "Snapshot changed while loading. Reload to see consistent totals and rates.",
+              );
+              this.busy.set(false);
+              done();
+              return;
+            }
+            this.saved.set(saved);
+            this.reports.set(reports);
+            this.mergedReport.set(merged ?? null);
+            if (!this.people().some((p) => p.person.personId === this.person))
+              this.changeView();
+            void this.router.navigate([], {
+              queryParams: { snapshot: this.selected },
+              replaceUrl: true,
+            });
+            this.busy.set(false);
+            done();
+          },
+          error: (e) => {
+            if (this.loadSub === sub) {
+              this.loadSub = undefined;
+              this.error.set(message(e));
+              this.busy.set(false);
+            }
+            done();
+          },
+        }),
+      );
+    });
   }
   async retryExchangeRates() {
     const snapshot = this.saved();
-    if (!snapshot || this.busy()) return;
-    const g = ++this.generation;
+    const householdId = this.w.current()?.id;
+    if (!snapshot || !householdId || this.busy()) return;
+    this.cancelLoad();
     this.busy.set(true);
     this.error.set("");
     try {
-      await this.api.send(
-        "POST",
-        this.w.path("snapshots/" + snapshot.id + "/exchange-rates/retry"),
-        {
-          expectedRevision: snapshot.revision,
-        },
+      await firstValueFrom(
+        this.snapshotsApi.retryExchangeRates(
+          householdId,
+          snapshot.id,
+          snapshot.revision,
+        ),
       );
-      if (g === this.generation) await this.open();
+      if (!this.destroyed && this.w.current()?.id === householdId)
+        await this.open();
     } catch (e) {
-      if (g === this.generation) this.error.set(message(e));
+      if (!this.destroyed && this.w.current()?.id === householdId)
+        this.error.set(message(e));
     } finally {
-      if (g === this.generation) this.busy.set(false);
+      if (!this.destroyed && this.w.current()?.id === householdId)
+        this.busy.set(false);
     }
   }
   people() {

@@ -5,7 +5,8 @@ import { FormsModule } from "@angular/forms";
 import { MatButtonModule } from "@angular/material/button";
 import { MatCheckboxModule } from "@angular/material/checkbox";
 import { MatInputModule } from "@angular/material/input";
-import { Api } from "../core/api";
+import { firstValueFrom } from "rxjs";
+import { SpendingApi } from "./spending-api";
 import { message } from "../core/api-errors";
 import { Workspace } from "../core/workspace";
 import { SpendingNavigation } from "./navigation";
@@ -21,7 +22,7 @@ type Direction = "refresh" | "next" | "previous" | "current";
 })
 export class SpendingRecords {
   readonly w = inject(Workspace);
-  private readonly api = inject(Api);
+  private readonly spendingApi = inject(SpendingApi);
   private readonly navigation = inject(SpendingHistoryNavigation);
   private readonly viewport = inject(ViewportScroller);
   private readonly injector = inject(Injector);
@@ -93,7 +94,7 @@ export class SpendingRecords {
     if (cursor) query.set("cursor", cursor);
     this.historyLoading.set(true); this.historyError.set(""); this.retryDirection.set(direction);
     try {
-      const page = await this.api.get<SpendingHistoryPage>(`households/${home}/spending/records?${query}`);
+      const page = await firstValueFrom(this.spendingApi.listRecords(home, query));
       if (!current()) return;
       if (direction === "refresh") this.previous.set([]);
       else if (direction === "next") this.previous.update(previous => [...previous, this.cursor]);

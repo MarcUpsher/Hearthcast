@@ -4,7 +4,8 @@ import { FormsModule, NgForm } from "@angular/forms";
 import { MatButtonModule } from "@angular/material/button";
 import { MatInputModule } from "@angular/material/input";
 import { MatSelect, MatSelectModule } from "@angular/material/select";
-import { Api } from "../core/api";
+import { firstValueFrom } from "rxjs";
+import { BudgetsApi } from "./budgets-api";
 import { message } from "../core/api-errors";
 import { SpendingCurrency, SpendingSetupEntry } from "../spending/models";
 import { BudgetFrequency, BudgetItem, budgetRecurrence } from "./models";
@@ -25,7 +26,7 @@ const formValues = (draft: Draft) => ({ allowanceCategory: draft.category, allow
     .actions { margin-top: 16px; } textarea { resize: vertical; }
   ` })
 export class AllowanceSetup {
-  private readonly api = inject(Api);
+  private readonly budgetsApi = inject(BudgetsApi);
   private readonly form = viewChild(NgForm);
   private readonly categoryControl = viewChild(MatSelect);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -90,10 +91,12 @@ export class AllowanceSetup {
     if (existing) { this.selected.emit(existing); this.reset(form); this.notice.set("Existing allowance selected. Edit its defaults below if needed."); return; }
     this.saving.set(true); this.error.set(""); this.notice.set("");
     try {
-      const item = await this.api.send<BudgetItem>(editing ? "PUT" : "POST", `households/${home}/budgets/items${editing ? "/" + editing.id + "/details" : ""}`, {
-        ...(editing ? { name: editing.name, merchantId: null, paymentAnchorDate: null } : { kind: "Allowance" }),
-        expenseCategoryId: value.category, currencyCode: value.currency, frequency: value.frequency, intervalCount: Number(value.interval), notes: value.notes.trim() || null,
-      });
+      const item = await firstValueFrom(
+        this.budgetsApi.saveItem(home, editing ? editing.id : null, {
+          ...(editing ? { name: editing.name, merchantId: null, paymentAnchorDate: null } : { kind: "Allowance" }),
+          expenseCategoryId: value.category, currencyCode: value.currency, frequency: value.frequency, intervalCount: Number(value.interval), notes: value.notes.trim() || null,
+        }),
+      );
       if (!this.current(home, generation)) return;
       this.changed.emit(item); if (!editing) this.selected.emit(item);
       this.saving.set(false); this.reset(form); this.notice.set(editing ? "Allowance defaults updated. Saved plan amounts are unchanged." : "Allowance definition added. Enter its amount in a budget plan.");
@@ -105,7 +108,7 @@ export class AllowanceSetup {
     if (!this.canWrite()) return;
     const home = this.household(), generation = this.generation; this.saving.set(true); this.error.set(""); this.notice.set("");
     try {
-      const saved = await this.api.send<BudgetItem>("PUT", `households/${home}/budgets/items/${item.id}/retirement`, { isRetired: !item.isRetired });
+      const saved = await firstValueFrom(this.budgetsApi.setItemRetirement(home, item.id, !item.isRetired));
       if (this.current(home, generation)) { this.changed.emit(saved); this.notice.set("Allowance definition updated. Saved plans are unchanged."); }
     } catch (error) { if (this.current(home, generation)) {
       this.error.set(message(error)); this.needsReload.set(!(error instanceof HttpErrorResponse) || error.status === 0 || error.status >= 500 || error.status === 409);
@@ -115,7 +118,7 @@ export class AllowanceSetup {
     if (this.saving() || this.disabled()) return;
     const home = this.household(), generation = this.generation; this.saving.set(true); this.error.set("");
     try {
-      const items = await this.api.get<BudgetItem[]>(`households/${home}/budgets/items?includeRetired=true`);
+      const items = await firstValueFrom(this.budgetsApi.getItems(home, true));
       if (!this.current(home, generation)) return;
       this.inventory.emit(items); const value = this.draft();
       this.match.set(!this.editing() ? items.find(item => item.kind === "Allowance" && !item.isRetired && item.expenseCategoryId === value.category && item.currencyCode === value.currency) ?? null : null);

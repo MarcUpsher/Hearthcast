@@ -6,7 +6,9 @@ import { MatButtonModule } from "@angular/material/button";
 import { MatCheckboxModule } from "@angular/material/checkbox";
 import { MatInputModule } from "@angular/material/input";
 import { MatSelectModule } from "@angular/material/select";
-import { Api } from "../core/api";
+import { firstValueFrom, Observable } from "rxjs";
+import { BudgetsApi } from "./budgets-api";
+import { SpendingApi } from "../spending/spending-api";
 import { message } from "../core/api-errors";
 import { Workspace } from "../core/workspace";
 import { localToday, spendingDate } from "../spending/amounts";
@@ -29,7 +31,8 @@ interface CreatePayload { id: string; effectiveFrom: string; notes: string | nul
 })
 export class OutgoingPlans {
   readonly w = inject(Workspace);
-  private readonly api = inject(Api);
+  private readonly budgetsApi = inject(BudgetsApi);
+  private readonly spendingApi = inject(SpendingApi);
   private home: string | null = null;
   private generation = 0;
   private version = 0;
@@ -92,9 +95,8 @@ export class OutgoingPlans {
   private current(home: string, generation: number, version?: number) {
     return !this.destroyed && this.w.current()?.id === home && this.generation === generation && (version === undefined || version === this.version);
   }
-  private path(home: string) { return `households/${home}/budgets/snapshots`; }
   canWrite() { return !!this.home && this.w.current()?.id === this.home && !this.loading() && !this.saving() && !this.error() && !this.revisionNeedsReload() && !this.allowanceSetup()?.saving(); }
-  private async read<T>(path: string): Promise<T | null> { const text = await this.api.getText(path); return text ? parseBudget<T>(text) : null; }
+  private async readText<T>(obs: Observable<string>): Promise<T | null> { const text = await firstValueFrom(obs); return text ? parseBudget<T>(text) : null; }
   async load() {
     const home = this.home, generation = this.generation, asOf = this.asOf();
     if (!home || this.saving() || this.allowanceSetup()?.saving() || !this.current(home, generation) || !validDate(asOf) || !this.discardAllowed()) return;
@@ -102,13 +104,13 @@ export class OutgoingPlans {
     this.loading.set(true); this.error.set("");
     try {
       const [items, categories, merchants, page, effective, selected, currencies] = await Promise.all([
-        this.api.get<BudgetItem[]>(`households/${home}/budgets/items?includeRetired=true`),
-        this.api.get<SpendingSetupEntry[]>(`households/${home}/spending/categories?includeRetired=true`),
-        this.api.get<SpendingSetupEntry[]>(`households/${home}/spending/merchants?includeRetired=true`),
-        this.read<BudgetHistory>(this.path(home) + "?pageSize=25"),
-        this.read<BudgetEffective>(this.path(home) + `/effective?asOf=${asOf}`),
-        selectedId ? this.read<BudgetPlan>(this.path(home) + "/" + selectedId) : Promise.resolve(null),
-        this.api.get<SpendingCurrency[]>(`households/${home}/spending/currencies`),
+        firstValueFrom(this.budgetsApi.getItems(home, true)),
+        firstValueFrom(this.spendingApi.getCategories(home, true)),
+        firstValueFrom(this.spendingApi.getMerchants(home, true)),
+        this.readText<BudgetHistory>(this.budgetsApi.getPlansText(home, 25)),
+        this.readText<BudgetEffective>(this.budgetsApi.getEffectivePlanText(home, asOf)),
+        selectedId ? this.readText<BudgetPlan>(this.budgetsApi.getPlanText(home, selectedId)) : Promise.resolve(null),
+        firstValueFrom(this.spendingApi.getCurrencies(home)),
       ]);
       if (!this.current(home, generation, version)) return;
       this.items.set(items); this.categories.set(categories); this.merchants.set(merchants); this.currencies.set(currencies);
@@ -122,7 +124,7 @@ export class OutgoingPlans {
     if (!home || !before || !this.canWrite()) return;
     const version = ++this.version; this.loading.set(true); this.error.set("");
     try {
-      const page = await this.read<BudgetHistory>(this.path(home) + `?pageSize=25&before=${before}`);
+      const page = await this.readText<BudgetHistory>(this.budgetsApi.getPlansText(home, 25, before));
       if (this.current(home, generation, version)) {
         this.history.update(rows => [...rows, ...page!.records.filter(plan => !rows.some(row => row.id === plan.id))]); this.nextBefore.set(page!.nextBefore);
       }
@@ -134,7 +136,7 @@ export class OutgoingPlans {
     if (!home || !this.canWrite() || plan.householdId !== home || !this.discardAllowed()) return;
     this.resetDraft(); const version = ++this.version; this.loading.set(true); this.error.set("");
     try {
-      const saved = await this.read<BudgetPlan>(this.path(home) + "/" + plan.id);
+      const saved = await this.readText<BudgetPlan>(this.budgetsApi.getPlanText(home, plan.id));
       if (this.current(home, generation, version)) this.selected.set(saved);
     } catch (error) { if (this.current(home, generation, version)) this.error.set(message(error)); }
     finally { if (this.current(home, generation, version)) this.loading.set(false); }
@@ -153,10 +155,10 @@ export class OutgoingPlans {
     const version = ++this.version; this.sourceDate.set(""); this.loading.set(true); this.writeError.set("");
     try {
       const [source, end, items, categories, merchants] = await Promise.all([
-        this.read<BudgetPlan>(this.path(home) + `/copy-source?effectiveFrom=${date}`), this.nextPlanDate(home, date),
-        this.api.get<BudgetItem[]>(`households/${home}/budgets/items?includeRetired=true`),
-        this.api.get<SpendingSetupEntry[]>(`households/${home}/spending/categories?includeRetired=true`),
-        this.api.get<SpendingSetupEntry[]>(`households/${home}/spending/merchants?includeRetired=true`),
+        this.readText<BudgetPlan>(this.budgetsApi.getCopySourceText(home, date)), this.nextPlanDate(home, date),
+        firstValueFrom(this.budgetsApi.getItems(home, true)),
+        firstValueFrom(this.spendingApi.getCategories(home, true)),
+        firstValueFrom(this.spendingApi.getMerchants(home, true)),
       ]);
       if (!this.current(home, generation, version)) return;
       if (source?.entries.some(entry => !items.some(item => item.id === entry.budgetItemId)))
@@ -259,7 +261,7 @@ export class OutgoingPlans {
   private async nextPlanDate(home: string, date: string) {
     let before: string | null = null, end: string | null = null;
     do {
-      const page: BudgetHistory | null = await this.read<BudgetHistory>(this.path(home) + `?pageSize=100${before ? "&before=" + before : ""}`);
+      const page: BudgetHistory | null = await this.readText<BudgetHistory>(this.budgetsApi.getPlansText(home, 100, before));
       for (const plan of page!.records) if (plan.effectiveFrom > date && (!end || plan.effectiveFrom < end)) end = plan.effectiveFrom;
       if (page!.records.some(plan => plan.effectiveFrom <= date)) break;
       before = page!.nextBefore;
@@ -279,7 +281,7 @@ export class OutgoingPlans {
     }
     this.saving.set(true); this.locked.set(true); this.writeError.set(""); this.notice.set("");
     try {
-      const plan = parseBudget<BudgetPlan>(await this.api.sendText("POST", this.path(home), budgetJson(this.pending)));
+      const plan = parseBudget<BudgetPlan>(await firstValueFrom(this.budgetsApi.createPlanText(home, budgetJson(this.pending))));
       if (!this.current(home, generation)) return;
       this.resetDraft(); this.selected.set(plan); this.notice.set("Outgoing plan saved.");
       this.saving.set(false); await this.load();
@@ -305,10 +307,10 @@ export class OutgoingPlans {
     if (!home || !plan || !entry || !this.canWrite() || this.allowanceSetup()?.hasUnsavedChanges() || this.correctionUncertain() || !this.correctionValid() || form?.invalid) return;
     this.saving.set(true); this.writeError.set(""); this.notice.set("");
     try {
-      const updated = parseBudget<BudgetPlan>(await this.api.sendText("PUT", this.path(home) + `/${plan.id}/entries/${entry.id}/amount`, budgetJson({
+      const updated = parseBudget<BudgetPlan>(await firstValueFrom(this.budgetsApi.correctEntryAmountText(home, plan.id, entry.id, budgetJson({
         expectedRevision: plan.revision, plannedAmount: draft.amount === "" ? null : planAmount(draft.amount),
         confirmedOn: draft.amount === "" ? null : draft.confirmedOn, notes: draft.notes.trim() || null,
-      })));
+      }))));
       if (!this.current(home, generation)) return;
       this.correcting.set(null); this.selected.set(updated); this.notice.set("Saved amount corrected.");
       this.saving.set(false); await this.load();

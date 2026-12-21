@@ -4,7 +4,7 @@ import { HttpErrorResponse } from "@angular/common/http";
 import { TestbedHarnessEnvironment } from "@angular/cdk/testing/testbed";
 import { MatButtonHarness } from "@angular/material/button/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Api } from "../core/api";
+import { mockSpendingApi } from "../../testing/api-mocks";
 import { Workspace } from "../core/workspace";
 import { Household } from "../setup/models";
 import { SpendingPrices } from "./prices";
@@ -21,10 +21,15 @@ describe("Spending usual prices", () => {
     get = vi.fn(async () => [spendingPrice()]);
     send = vi.fn();
     TestBed.configureTestingModule({ providers: [
-      { provide: Workspace, useValue: { current } }, { provide: Api, useValue: { get, send } }] });
+      { provide: Workspace, useValue: { current } }, mockSpendingApi({ get, send })] });
   });
   afterEach(() => { fixture?.destroy(); vi.restoreAllMocks(); });
-  async function settle() { fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges(); }
+  async function settle() {
+    fixture.detectChanges();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
   async function page() {
     fixture = TestBed.createComponent(SpendingPrices);
     fixture.componentRef.setInput("item", spendingItem());

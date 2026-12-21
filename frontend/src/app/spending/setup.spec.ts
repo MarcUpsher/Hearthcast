@@ -6,7 +6,7 @@ import { TestbedHarnessEnvironment } from "@angular/cdk/testing/testbed";
 import { MatButtonHarness } from "@angular/material/button/testing";
 import { MatDialogHarness } from "@angular/material/dialog/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Api } from "../core/api";
+import { mockSpendingApi } from "../../testing/api-mocks";
 import { Workspace } from "../core/workspace";
 import { Household } from "../setup/models";
 import { SpendingSetupEntry, SpendingSetupKind } from "./models";
@@ -40,18 +40,24 @@ describe("Spending setup", () => {
     TestBed.configureTestingModule({ providers: [
       provideRouter([]),
       { provide: Workspace, useValue: { current } },
-      { provide: Api, useValue: { get, send } },
+      mockSpendingApi({ get, send }),
     ] });
   });
   afterEach(() => { fixture?.destroy(); vi.restoreAllMocks(); });
   async function page() {
     fixture = TestBed.createComponent(SpendingSetup);
     fixture.detectChanges();
+    await new Promise(resolve => setTimeout(resolve, 0));
     await fixture.whenStable();
     fixture.detectChanges();
     return fixture.componentInstance;
   }
-  async function settle() { fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges(); }
+  async function settle() {
+    fixture.detectChanges();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
   const root = () => TestbedHarnessEnvironment.documentRootLoader(fixture);
   async function button(text: string) { return root().getHarness(MatButtonHarness.with({ text })); }
   function enter(selector: string, value: string) {

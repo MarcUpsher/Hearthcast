@@ -5,7 +5,7 @@ import { TestbedHarnessEnvironment } from "@angular/cdk/testing/testbed";
 import { MatInputHarness } from "@angular/material/input/testing";
 import { MatButtonHarness } from "@angular/material/button/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Api } from "../core/api";
+import { mockBudgetsApi, mockSpendingApi } from "../../testing/api-mocks";
 import { Workspace } from "../core/workspace";
 import { Household } from "../setup/models";
 import { localToday } from "../spending/amounts";
@@ -33,7 +33,7 @@ describe("Current outgoings overview", () => {
     response = report(); current = signal<Household | null>(home("first"));
     get = vi.fn(async (path: string) => path.endsWith("/currencies") ? [{ code: "GBP", minorUnits: 2 }, { code: "EUR", minorUnits: 2 }] : [spendingEntry(path.includes("/categories?") ? "food" : "shop", path.split("/")[1])]);
     text = vi.fn(async () => JSON.stringify(response)); send = vi.fn();
-    TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: Workspace, useValue: { current } }, { provide: Api, useValue: { get, getText: text, send } }] });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: Workspace, useValue: { current } }, mockBudgetsApi({ get, getText: text, send }), mockSpendingApi({ get, send })] });
   });
   afterEach(() => { fixture?.destroy(); vi.restoreAllMocks(); });
   async function settle() { fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges(); }

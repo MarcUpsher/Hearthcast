@@ -8,7 +8,7 @@ import { HttpErrorResponse } from "@angular/common/http";
 import { firstValueFrom, filter } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routes } from "../app.routes";
-import { Api } from "../core/api";
+import { mockSpendingApi } from "../../testing/api-mocks";
 import { Workspace } from "../core/workspace";
 import { SpendingRecords } from "./records";
 import { SpendingPurchase } from "./purchase";
@@ -33,11 +33,16 @@ describe("Purchase page navigation", () => {
     });
     send = vi.fn(async (_method: string, path: string, body: { id?: string }) => spendingRecord("first", { id: path.endsWith("/records") ? body.id : "record", notes: "Saved correction", revision: "saved" }));
     TestBed.configureTestingModule({ providers: [provideRouter(routes), provideLocationMocks(),
-      { provide: ViewportScroller, useValue: viewport }, { provide: Api, useValue: { get, send } },
+      { provide: ViewportScroller, useValue: viewport }, mockSpendingApi({ get, send }),
       { provide: Workspace, useValue: { current: signal({ id: "first", name: "Home", people: [] }) } }] });
   });
   afterEach(() => { harness?.fixture.destroy(); vi.restoreAllMocks(); });
-  async function settle() { harness.detectChanges(); await harness.fixture.whenStable(); harness.detectChanges(); }
+  async function settle() {
+    harness.detectChanges();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+  }
   async function start(url: string) { TestBed.inject(Router).setUpLocationChangeListener(); harness = await RouterTestingHarness.create(url); await settle(); }
   async function back() {
     const result = firstValueFrom(TestBed.inject(Router).events.pipe(filter(event => event instanceof NavigationEnd || event instanceof NavigationCancel)));

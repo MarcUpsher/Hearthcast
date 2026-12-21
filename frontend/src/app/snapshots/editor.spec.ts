@@ -1,24 +1,45 @@
 import { TestBed } from "@angular/core/testing";
 import { ActivatedRoute, Router, convertToParamMap } from "@angular/router";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Api } from "../core/api";
+import { defer, from } from "rxjs";
+import { SnapshotsApi } from "./snapshots-api";
+import { SetupApi } from "../setup/setup-api";
 import { Workspace } from "../core/workspace";
 import { SnapshotEditor } from "./editor";
 
 describe("Snapshot entry requests", () => {
   let editor: SnapshotEditor;
-  let send: ReturnType<typeof vi.fn>;
-  let get: ReturnType<typeof vi.fn>;
+  let send: ReturnType<typeof vi.fn<(...args: unknown[]) => Promise<unknown>>>;
+  let get: ReturnType<typeof vi.fn<(path: string) => Promise<unknown>>>;
   beforeEach(() => {
-    send = vi.fn().mockResolvedValue({ id: "saved" });
-    get = vi.fn();
+    send = vi.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({ id: "saved" });
+    get = vi.fn<(path: string) => Promise<unknown>>().mockResolvedValue([]);
     TestBed.configureTestingModule({
       providers: [
-        { provide: Api, useValue: { send, get } },
+        {
+          provide: SnapshotsApi,
+          useValue: {
+            list: (h: string) => defer(() => from(get(`households/${h}/snapshots`))),
+            get: (h: string, s: string) => defer(() => from(get(`households/${h}/snapshots/${s}`))),
+            create: (h: string, body: unknown) => defer(() => from(send("POST", `households/${h}/snapshots`, body))),
+            createNext: (h: string, body: unknown) => defer(() => from(send("POST", `households/${h}/snapshots/next`, body))),
+            correctValues: (h: string, s: string, body: unknown) =>
+              defer(() => from(send("PATCH", `households/${h}/snapshots/${s}/values`, body))),
+          },
+        },
+        {
+          provide: SetupApi,
+          useValue: {
+            getTrackedItems: (h: string) => defer(() => from(get(`households/${h}/tracked-items`))),
+            getFinancedAssets: (h: string) => defer(() => from(get(`households/${h}/financed-assets`))),
+            getCategories: (h: string) => defer(() => from(get(`households/${h}/categories`))),
+            getGroups: (h: string, c: string) => defer(() => from(get(`households/${h}/categories/${c}/groups`))),
+          },
+        },
         {
           provide: Workspace,
           useValue: {
-            current: () => null,
+            current: () => ({ id: "example", name: "Example", people: [] }),
             path: (p: string) => "households/example/" + p,
           },
         },
