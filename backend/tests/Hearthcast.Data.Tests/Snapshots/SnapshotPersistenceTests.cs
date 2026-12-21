@@ -254,4 +254,26 @@ public sealed class SnapshotPersistenceTests : IAsyncLifetime
         Assert.Equal(2, await context.Snapshots.CountAsync(snapshot => snapshot.SnapshotDate == new DateOnly(2023, 5, 1)));
     }
 
+    [Fact]
+    public async Task CaptureUsesInjectedTimeProviderForDefaultLocalDateAndUtcExchangeRateDate()
+    {
+        var household = await new HouseholdService(_database).CreateAsync("Household Clock", "Person A");
+        var utcInstant = new DateTimeOffset(2026, 6, 15, 23, 30, 0, TimeSpan.Zero);
+        var localZone = TimeZoneInfo.CreateCustomTimeZone("TestPlusTwo", TimeSpan.FromHours(2), "UTC+02", "UTC+02");
+        var clock = new FixedClock(utcInstant, localZone);
+        var snapshots = new SnapshotService(_database, clock);
+
+        var created = await snapshots.CreateAsync(household.Id);
+        var saved = await snapshots.GetAsync(household.Id, created.Id);
+
+        Assert.Equal(new DateOnly(2026, 6, 16), saved.SnapshotDate);
+        Assert.Equal(new DateOnly(2026, 6, 15), saved.ExchangeRateLookupDate);
+    }
+
+    private sealed class FixedClock(DateTimeOffset utcNow, TimeZoneInfo localTimeZone) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
+        public override TimeZoneInfo LocalTimeZone => localTimeZone;
+    }
+
 }

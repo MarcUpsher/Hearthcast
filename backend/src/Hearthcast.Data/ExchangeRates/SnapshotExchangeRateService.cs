@@ -8,8 +8,10 @@ using Microsoft.Extensions.Logging;
 namespace Hearthcast.Data.ExchangeRates;
 
 public sealed class SnapshotExchangeRateService(IDbContextFactory<HearthcastDbContext> contextFactory,
-    SnapshotService snapshots, IExchangeRateProvider provider, ILogger<SnapshotExchangeRateService> logger)
+    SnapshotService snapshots, IExchangeRateProvider provider, ILogger<SnapshotExchangeRateService> logger,
+    TimeProvider? timeProvider = null)
 {
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     public async Task<Snapshot> CaptureMissingAsync(Guid householdId, Guid snapshotId, Guid expectedRevision,
         CancellationToken cancellationToken = default)
     {
@@ -45,7 +47,7 @@ public sealed class SnapshotExchangeRateService(IDbContextFactory<HearthcastDbCo
                     context.Set<SnapshotExchangeRate>().Add(new SnapshotExchangeRate(snapshotId,
                         quote.BaseCurrency, quote.QuoteCurrency, quote.Rate, quote.EffectiveDate, provider.Source));
                 context.Entry(current).Property(s => s.Revision).CurrentValue = Guid.NewGuid();
-                context.Entry(current).Property(s => s.UpdatedAtUtc).CurrentValue = DateTimeOffset.UtcNow;
+                context.Entry(current).Property(s => s.UpdatedAtUtc).CurrentValue = _timeProvider.GetUtcNow();
                 return true;
             }, cancellationToken);
         }

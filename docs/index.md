@@ -76,7 +76,7 @@ include [setup domain/persistence](spending-setup-slice.md),
 The [recorded spending category-summary service](spending-category-summary-service-slice.md)
 implements inclusive date-range totals by category/currency with reconciliation
 information. The [category-summary API](spending-category-summary-api-slice.md)
-exposes it through a required date range. Its [original handoff](spending-category-summary-service-handoff.md)
+exposes it through a required date range. Its [original handoff](archive/spending-category-summary-service-handoff.md)
 records the service scope. [Spending setup UI](spending-setup-ui-slice.md) is
 implemented, followed by [purchase capture/history](spending-capture-ui-slice.md).
 Saved [purchase editing](spending-edit-ui-slice.md) and
@@ -85,18 +85,18 @@ Saved [purchase editing](spending-edit-ui-slice.md) and
 and [dated outgoing plans](budget-plans-ui-slice.md) are implemented.
 Budget comparisons and period allocation remain later work.
 
-The [spending UI plan](spending-ui-plan.md) records the categories/merchants screen
+The [spending UI plan](archive/spending-ui-plan.md) records the categories/merchants screen
 scope, API contracts, implementation/review ownership and acceptance criteria,
 followed by planned capture, reporting and optional item detail.
 
-The [initial schema proposal](schema-proposal.md) and [relational plan](relational-schema-plan.md)
+The [initial schema proposal](archive/schema-proposal.md) and [relational plan](relational-schema-plan.md)
 explain the original model. Household, classification, tracked-item, financed-asset,
 snapshot and reporting slice notes retain their decisions and historical test counts.
 Those counts describe their individual implementation passes, not today's complete suite.
 
-The original [calculator](projection-calculator-slice.md),
-[preset persistence](projection-presets-slice.md), [preparation](projection-preparation-slice.md),
-[HTTP](projection-http-slice.md) and [screen](modelling-screen-slice.md) notes include
+The original [calculator](archive/projection-calculator-slice.md),
+[preset persistence](archive/projection-presets-slice.md), [preparation](archive/projection-preparation-slice.md),
+[HTTP](archive/projection-http-slice.md) and [screen](archive/modelling-screen-slice.md) notes include
 single-currency or pre-preset behaviour. Use the current modelling/native-currency
 references above for present behaviour and payloads. [Preset management](modelling-preset-management-slice.md)
 records the later save/default/draft-protection decisions.

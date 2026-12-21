@@ -5,8 +5,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Hearthcast.Data.Snapshots;
 
-public sealed class SnapshotService(IDbContextFactory<HearthcastDbContext> contextFactory)
+public sealed class SnapshotService(IDbContextFactory<HearthcastDbContext> contextFactory, TimeProvider? timeProvider = null)
 {
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     public Task<Snapshot> CreateAsync(
         Guid householdId,
         DateOnly? snapshotDate = null,
@@ -97,7 +98,7 @@ public sealed class SnapshotService(IDbContextFactory<HearthcastDbContext> conte
                 ? new DateOnly(snapshot.SnapshotDate.Year, snapshot.SnapshotDate.Month, 1) : snapshot.SnapshotDate;
             snapshot.InitializeExchangeRateContext(lookupDate);
             context.Entry(snapshot).Property(s => s.Revision).CurrentValue = Guid.NewGuid();
-            context.Entry(snapshot).Property(s => s.UpdatedAtUtc).CurrentValue = DateTimeOffset.UtcNow;
+            context.Entry(snapshot).Property(s => s.UpdatedAtUtc).CurrentValue = _timeProvider.GetUtcNow();
             return snapshot;
         }, cancellationToken);
 
@@ -145,7 +146,7 @@ public sealed class SnapshotService(IDbContextFactory<HearthcastDbContext> conte
         DatePrecision datePrecision, bool carryForward, Guid? sourceSnapshotId,
         IReadOnlyCollection<FinancedAssetSnapshotValue>? financedAssetValues, CancellationToken cancellationToken)
     {
-        var date = snapshotDate ?? DateOnly.FromDateTime(DateTime.Today);
+        var date = snapshotDate ?? DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
         var period = SnapshotPeriod.From(date, datePrecision);
         return SerializableTransaction.ExecuteAsync(contextFactory, async (context, token) =>
         {
@@ -165,7 +166,7 @@ public sealed class SnapshotService(IDbContextFactory<HearthcastDbContext> conte
                 ? await ResolveSourceAsync(context, householdId, period, sourceSnapshotId, token)
                 : null;
             var snapshot = new Snapshot(household, date, datePrecision, items, values ?? [], assets, financedAssetValues ?? [], source);
-            snapshot.InitializeExchangeRateContext(DateOnly.FromDateTime(DateTime.UtcNow));
+            snapshot.InitializeExchangeRateContext(DateOnly.FromDateTime(_timeProvider.GetUtcNow().UtcDateTime));
             context.Snapshots.Add(snapshot);
             return snapshot;
         }, cancellationToken);

@@ -6,8 +6,9 @@ using Npgsql;
 
 namespace Hearthcast.Data.Projections;
 
-public sealed class ProjectionPresetService(IDbContextFactory<HearthcastDbContext> contextFactory)
+public sealed class ProjectionPresetService(IDbContextFactory<HearthcastDbContext> contextFactory, TimeProvider? timeProvider = null)
 {
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     public Task<ProjectionPreset> CreateAsync(Guid householdId, ProjectionPresetSettings settings,
         IReadOnlyCollection<ProjectionGroupSelection> groups, IReadOnlyCollection<ProjectionFinancedAssetSettings> assets,
         bool isDefault = false, CancellationToken cancellationToken = default) => SaveAsync(householdId, null, settings, groups, assets, isDefault, cancellationToken);
@@ -47,7 +48,7 @@ public sealed class ProjectionPresetService(IDbContextFactory<HearthcastDbContex
                     await context.ProjectionPresets
                         .Where(p => p.HouseholdId == householdId && p.Id != preset.Id && p.IsDefault)
                         .ExecuteUpdateAsync(update => update.SetProperty(p => p.IsDefault, false)
-                            .SetProperty(p => p.UpdatedAtUtc, DateTimeOffset.UtcNow), token);
+                            .SetProperty(p => p.UpdatedAtUtc, _timeProvider.GetUtcNow()), token);
                 }
                 preset.SetDefault(isDefault);
                 if (!presetId.HasValue) context.ProjectionPresets.Add(preset);

@@ -15,7 +15,7 @@ public sealed class ApiExceptionHandler(ILogger<ApiExceptionHandler> logger) : I
             Hearthcast.Data.Budgets.BudgetSnapshotConflictException => (409, "Budget snapshot revision conflict", exception.Message),
             BusinessRuleViolationException => (409, "Operation conflicts with current state", exception.Message),
             ResourceNotFoundException => (404, "Resource not found", exception.Message),
-            InvalidValueException => (400, "Invalid request", "One or more supplied values are invalid."),
+            InvalidValueException => (400, "Invalid request", exception.Message),
             BadHttpRequestException bad => (bad.StatusCode, "Invalid request", "The request could not be processed."),
             _ => (500, "An unexpected error occurred", "The request could not be completed.")
         };
