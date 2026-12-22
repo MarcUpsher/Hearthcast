@@ -7,8 +7,13 @@ namespace Hearthcast.Api.Snapshots;
 
 [ApiController]
 [Route("api/households/{householdId:guid}/snapshots")]
-public sealed class SnapshotsController(SnapshotService snapshots, SnapshotActivityService activity, SnapshotExchangeRateService rates) : ControllerBase
+public sealed class SnapshotsController(
+    SnapshotService snapshots,
+    SnapshotActivityService activity,
+    SnapshotExchangeRateService rates,
+    ILogger<SnapshotsController> logger) : ControllerBase
 {
+    private static readonly TimeSpan InlineEnrichmentTimeout = TimeSpan.FromSeconds(3);
     [HttpGet("activity")]
     public async Task<ActionResult<SnapshotActivity>> Activity(Guid householdId, CancellationToken cancellationToken) =>
         await activity.GetAsync(householdId,cancellationToken);
@@ -60,12 +65,22 @@ public sealed class SnapshotsController(SnapshotService snapshots, SnapshotActiv
 
     private async Task<Snapshot> EnrichAsync(Guid householdId, Snapshot snapshot, CancellationToken cancellationToken)
     {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(InlineEnrichmentTimeout);
         try
         {
-            return await rates.CaptureMissingAsync(householdId, snapshot.Id, snapshot.Revision, cancellationToken);
+            return await rates.CaptureMissingAsync(householdId, snapshot.Id, snapshot.Revision, timeoutCts.Token);
         }
         catch (SnapshotConflictException)
         {
+            return await snapshots.GetAsync(householdId, snapshot.Id, cancellationToken);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                "Inline exchange-rate enrichment timed out after {TimeoutSeconds}s for snapshot {SnapshotId}; returning saved snapshot as pending.",
+                InlineEnrichmentTimeout.TotalSeconds,
+                snapshot.Id);
             return await snapshots.GetAsync(householdId, snapshot.Id, cancellationToken);
         }
     }

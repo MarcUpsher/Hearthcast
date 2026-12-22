@@ -79,10 +79,9 @@
   - `snapshots/` — `editor-model.ts`
   - `spending/` — `capture-model.ts`
   - `modelling/` — `modelling-model.ts`
+- **#5 — Inline exchange-rate enrichment timeout:** Capped `SnapshotsController.EnrichAsync` at 3 seconds via a linked `CancellationTokenSource` so slow/offline lookups return the saved snapshot as `Pending` promptly while explicit `POST /exchange-rates/retry` keeps the full 10-second timeout. Added `SlowProviderTimesOutInlineAndReturnsPendingSnapshot` in `SnapshotExchangeRateApiTests.cs`.
 
-### Remaining (Optional)
-
-- **#5 (optional) — External exchange-rate lookup:** Consider tightening the inline timeout or decoupling enrichment in `backend/src/Hearthcast.Api/Snapshots/SnapshotsController.cs`.
+All 7 review items are now addressed.
 
 ### Verification command when resuming
 

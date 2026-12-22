@@ -144,4 +144,52 @@ public sealed class SnapshotExchangeRateApiTests : IAsyncLifetime
         Assert.Equal(saved.Revision, persisted.Revision);
         Assert.Empty(persisted.ExchangeRates);
     }
+
+    [Fact]
+    public async Task SlowProviderTimesOutInlineAndReturnsPendingSnapshot()
+    {
+        var home = await new HouseholdService(_database).CreateAsync("Example", "Alex");
+        var classification = new ClassificationService(_database);
+        var category = await classification.CreateCategoryAsync(home.Id, "Savings", FinancialType.Asset);
+        var group = await classification.CreateGroupAsync(home.Id, category.Id, "Cash");
+        var items = new TrackedItemService(_database);
+        var first = await items.CreateAsync(home.Id, group.Id, home.People.Single().Id, "First", "GBP", "GB", true);
+        var second = await items.CreateAsync(home.Id, group.Id, home.People.Single().Id, "Second", "ZAR", "ZA", true);
+
+        var provider = new SlowRates();
+        await using var factory = new ApiTestFactory(_database, provider);
+        using var client = factory.CreateClient();
+        var response = await client.PostAsJsonAsync($"/api/households/{home.Id}/snapshots", new
+        {
+            snapshotDate = "2023-01-01",
+            datePrecision = 2,
+            values = new[] { new { trackedItemId = first.Id, amount = 100m }, new { trackedItemId = second.Id, amount = 200m } }
+        });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var saved = (await response.Content.ReadFromJsonAsync<SnapshotResponse>())!;
+        Assert.Equal("Pending", saved.ExchangeRateStatus);
+        Assert.Empty(saved.ExchangeRates);
+        Assert.True(provider.WasCancelled);
+    }
+
+    private sealed class SlowRates : IExchangeRateProvider
+    {
+        public string Source => "Slow";
+        public bool WasCancelled { get; private set; }
+        public async Task<IReadOnlyList<ExchangeRateQuote>> GetAsync(string baseCurrency, IReadOnlyList<string> quotes,
+            DateOnly lookupDate, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                WasCancelled = true;
+                throw;
+            }
+            return [];
+        }
+    }
 }
